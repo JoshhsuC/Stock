@@ -1,0 +1,2630 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1e2328">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="台股掃描器">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>台股選股掃描器 — Josh規則</title>
+<style>
+:root{--bg:#1e2328;--bg2:#252b31;--bg3:#2d3439;--border:#3d454c;--text:#cdd6df;--text2:#8c9bab;--green:#4caf82;--red:#e06c75;--yellow:#d4a259;--blue:#5b9bd5;--purple:#a98ad6;--orange:#d4895a}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;font-size:14px}
+
+/* ===== TOPBAR + TABS ===== */
+.topbar{background:var(--bg2);border-bottom:2px solid var(--border);display:flex;align-items:stretch}
+.topbar-title{padding:0 20px;display:flex;align-items:center;gap:10px;border-right:1px solid var(--border)}
+.topbar-title h1{font-size:16px;font-weight:700;color:var(--blue);white-space:nowrap}
+.topbar-title p{font-size:10px;color:var(--text2);white-space:nowrap}
+.tabs{display:flex;align-items:stretch;flex:1}
+.tab-btn{background:none;border:none;color:var(--text2);font-size:13px;font-weight:600;padding:0 22px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;transition:all .15s;white-space:nowrap}
+.tab-btn:hover{color:var(--text);background:rgba(255,255,255,.03)}
+.tab-btn.active{color:var(--blue);border-bottom-color:var(--blue)}
+.tab-btn.active-orange{color:var(--orange);border-bottom-color:var(--orange)}
+
+/* ===== TAB PANELS ===== */
+.tab-panel{display:none}
+.tab-panel.active{display:block}
+.container{max-width:1600px;margin:0 auto;padding:18px 24px}
+
+/* ===== CARDS ===== */
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:16px}
+.card-title{font-size:12px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px}
+
+/* 資金設定面板 */
+.money-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.money-field{display:flex;flex-direction:column;gap:4px}
+.money-field label{font-size:11px;color:var(--text2);font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+.money-field input{background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 10px;font-size:13px;width:100%}
+.money-field input:focus{outline:none;border-color:var(--yellow)}
+.money-field .hint{font-size:10px;color:var(--text2);margin-top:2px}
+.money-summary{margin-top:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.ms-card{background:var(--bg3);border-radius:6px;padding:10px 12px;border:1px solid var(--border)}
+.ms-card .ml{font-size:10px;color:var(--text2);margin-bottom:3px;font-weight:600}
+.ms-card .mv{font-size:16px;font-weight:700}
+.ms-card .mv.ok{color:var(--green)}.ms-card .mv.warn{color:var(--yellow)}.ms-card .mv.danger{color:var(--red)}
+.bar-wrap{height:6px;background:var(--bg);border-radius:3px;overflow:hidden;margin-top:6px}
+.bar-fill{height:100%;border-radius:3px;transition:width .3s}
+
+/* 控制列 */
+.ctrl{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.cg{display:flex;flex-direction:column;gap:4px}
+.cg label{font-size:11px;color:var(--text2);font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+.cg input,.cg select{background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 10px;font-size:13px;min-width:120px}
+.cg input:focus,.cg select:focus{outline:none;border-color:var(--blue)}
+.btn{padding:8px 18px;border-radius:6px;border:none;cursor:pointer;font-size:13px;font-weight:700;transition:opacity .15s;white-space:nowrap}
+.btn:hover{opacity:.85}.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn-primary{background:var(--blue);color:#000}
+.btn-green{background:var(--green);color:#000}
+.btn-orange{background:var(--orange);color:#000}
+.btn-warn{background:rgba(248,81,73,.15);color:var(--red);border:1px solid rgba(248,81,73,.4)}
+.btn-secondary{background:var(--bg3);color:var(--text);border:1px solid var(--border)}
+.btn-secondary:hover{border-color:var(--blue);opacity:1}
+
+/* 統計卡 */
+.stats{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.stat{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:12px 16px;min-width:110px}
+.stat .lbl{font-size:11px;color:var(--text2);margin-bottom:3px}
+.stat .val{font-size:22px;font-weight:700}
+.green{color:var(--green)}.red{color:var(--red)}.blue{color:var(--blue)}.yellow{color:var(--yellow)}.orange{color:var(--orange)}
+
+/* 進度 */
+.prog{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:12px 16px;margin-bottom:14px;display:none}
+.prog-bar{height:5px;background:var(--bg3);border-radius:3px;overflow:hidden;margin-top:7px}
+.prog-fill{height:100%;border-radius:3px;transition:width .25s;width:0%}
+.prog-fill-blue{background:var(--blue)}
+.prog-fill-orange{background:var(--orange)}
+.prog-txt{font-size:12px;color:var(--text2)}
+
+/* 表格 */
+.tbl-wrap{background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.tbl-head{padding:11px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.tbl-head h2{font-size:14px;font-weight:600}
+table{width:100%;border-collapse:collapse}
+thead th{background:var(--bg3);padding:9px 11px;text-align:left;font-size:11px;color:var(--text2);font-weight:700;border-bottom:1px solid var(--border);position:sticky;top:0;cursor:pointer;white-space:nowrap;user-select:none;text-transform:uppercase;letter-spacing:.4px}
+thead th:hover{color:var(--blue)}
+thead th.sorted{color:var(--blue)}
+thead th.sorted-orange{color:var(--orange)}
+tbody tr{border-bottom:1px solid var(--border);transition:background .1s}
+tbody tr:hover{background:var(--bg3)}
+tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middle}
+.code-cell .nm{font-weight:700;color:var(--blue);font-size:13px}
+.code-cell .cd{font-size:10px;color:var(--text2)}
+.pu{color:var(--red)}.pd{color:var(--green)}.pf{color:var(--text2)}
+
+/* 評分圈 */
+.sc{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;font-weight:800;font-size:14px}
+.sc-h{background:rgba(76,175,130,.13);color:var(--green);border:2px solid var(--green)}
+.sc-m{background:rgba(212,162,89,.13);color:var(--yellow);border:2px solid var(--yellow)}
+.sc-l{background:rgba(224,108,117,.13);color:var(--red);border:2px solid var(--red)}
+.sc-o{background:rgba(212,137,90,.13);color:var(--orange);border:2px solid var(--orange)}
+
+/* 標籤 */
+.tags{display:flex;flex-wrap:wrap;gap:3px;max-width:260px}
+.tag{display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700}
+.tg{background:rgba(76,175,130,.13);color:var(--green)}
+.ty{background:rgba(212,162,89,.13);color:var(--yellow)}
+.tr{background:rgba(224,108,117,.13);color:var(--red)}
+.tb{background:rgba(91,155,213,.13);color:var(--blue)}
+.tp{background:rgba(169,138,214,.13);color:var(--purple)}
+.to{background:rgba(212,137,90,.13);color:var(--orange)}
+
+/* MA 燈 */
+.ma-dots{display:flex;gap:4px;align-items:center}
+.mad{width:9px;height:9px;border-radius:50%}
+.empty-state{text-align:center;padding:50px;color:var(--text2);font-size:13px}
+
+/* 分頁 */
+.pagination{display:flex;gap:6px;padding:12px 16px;border-top:1px solid var(--border);justify-content:center;align-items:center;flex-wrap:wrap}
+.pg-btn{padding:5px 11px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);color:var(--text);cursor:pointer;font-size:12px}
+.pg-btn:hover{border-color:var(--blue);color:var(--blue)}
+.pg-btn.active{background:var(--blue);color:#000;border-color:var(--blue);font-weight:700}
+.pg-btn.active-orange{background:var(--orange);color:#000;border-color:var(--orange);font-weight:700}
+.pg-info{font-size:12px;color:var(--text2)}
+
+/* 庫存面板 */
+.hp-row{display:grid;grid-template-columns:150px 80px 80px 90px 110px 60px 1fr;gap:8px;padding:9px 16px;border-bottom:1px solid var(--border);align-items:center;font-size:12px}
+.hp-row:last-child{border-bottom:none}
+.hp-row.hdr{background:var(--bg3);font-size:11px;color:var(--text2);font-weight:700}
+
+/* 庫存管理表格 */
+.port-tbl td,.port-tbl th{padding:9px 12px;font-size:12px;white-space:nowrap}
+.port-tbl th{background:var(--bg3);color:var(--text2);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+.port-action{display:flex;gap:5px}
+
+/* Modal */
+.modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:200;align-items:center;justify-content:center}
+.modal-bg.open{display:flex}
+.modal{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:22px 24px;width:500px;max-width:95vw;max-height:85vh;overflow-y:auto}
+.modal h3{font-size:15px;font-weight:700;margin-bottom:14px;color:var(--blue)}
+.modal h3.orange{color:var(--orange)}
+.modal-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.modal-row.three{grid-template-columns:1fr 1fr 1fr}
+.modal-field{display:flex;flex-direction:column;gap:4px}
+.modal-field label{font-size:11px;color:var(--text2);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+.modal-field input,.modal-field select,.modal-field textarea{background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 10px;font-size:13px;width:100%}
+.modal-field input:focus,.modal-field select:focus,.modal-field textarea:focus{outline:none;border-color:var(--blue)}
+.modal-field textarea{font-family:monospace;resize:vertical;height:120px}
+.modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+
+/* 警示橫幅 */
+.notice{border-left:4px solid var(--orange);background:rgba(212,137,90,.08);border-radius:0 6px 6px 0;padding:10px 14px;font-size:12px;line-height:1.7;color:var(--text2);margin-bottom:16px}
+.notice strong{color:var(--orange)}
+
+/* 使用者 / 登入 */
+.userbox{position:relative;display:flex;align-items:center;padding:0 12px;border-right:1px solid var(--border)}
+.user-btn{background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.user-btn:hover{border-color:var(--blue)}
+.user-menu{display:none;position:absolute;top:calc(100% - 6px);left:12px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;min-width:180px;z-index:150;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.user-menu.open{display:block}
+.user-menu button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);padding:10px 14px;font-size:13px;cursor:pointer}
+.user-menu button:hover{background:var(--bg3)}
+.login-overlay{display:none;position:fixed;inset:0;background:var(--bg);z-index:300;align-items:center;justify-content:center}
+.login-overlay.open{display:flex}
+.login-box{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:26px 28px;width:340px;max-width:92vw}
+.login-box h2{font-size:18px;color:var(--blue);margin-bottom:4px}
+.login-box h3{font-size:14px;color:var(--text2);margin-bottom:16px;font-weight:600}
+.login-box a{color:var(--blue)}
+
+@media(max-width:900px){.ctrl{flex-direction:column;align-items:stretch}.hp-row{grid-template-columns:1fr 1fr 1fr}.topbar{flex-direction:column;align-items:stretch}.topbar-title{padding:10px 16px}}
+/* 手機 */
+@media(max-width:640px){
+  body{font-size:13px}
+  .container{padding:10px}
+  .topbar-title p{display:none}
+  .topbar-title h1{font-size:15px}
+  .userbox{border-right:none;border-bottom:1px solid var(--border);padding:8px 10px}
+  .tabs{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .tab-btn{padding:11px 12px;font-size:12px;flex:0 0 auto}
+  .cg input,.cg select{min-width:0;width:100%}
+  #customTickers{width:100%!important}
+  .ctrl .btn{width:100%}
+  .stat{min-width:0;flex:1 1 30%;padding:8px 10px}
+  .stat .val{font-size:17px}
+  .money-grid{grid-template-columns:1fr 1fr}
+  .hp-row{grid-template-columns:1fr 1fr;padding:8px 10px}
+  tbody td,.port-tbl td{padding:7px 6px;font-size:11px}
+  thead th,.port-tbl th{padding:7px 6px;font-size:10px}
+  .tags{max-width:180px}
+  .modal{padding:16px;max-height:92vh}
+  .modal-row,.modal-row.three{grid-template-columns:1fr}
+  .card{padding:12px}
+}
+</style>
+</head>
+<body>
+
+<!-- ===== TOPBAR ===== -->
+<div class="topbar">
+  <div class="userbox">
+    <button class="user-btn" onclick="toggleUserMenu()">👤 <span id="userName">未登入</span> ▾</button>
+    <div class="user-menu" id="userMenu">
+      <button id="menuLogout" onclick="logout()">🔄 切換使用者／登出</button>
+      <button id="menuPassword" onclick="changeMyPassword()">🔑 修改密碼</button>
+      <button id="menuSources" onclick="openSourcesModal()" style="display:none">🔌 資料來源設定</button>
+    </div>
+  </div>
+  <div class="topbar-title">
+    <div>
+      <h1>📈 台股技術面選股掃描器</h1>
+      <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
+    </div>
+  </div>
+  <div class="tabs">
+    <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
+    <button class="tab-btn" id="tbtn-portfolio" onclick="switchTab('portfolio')">📋 我的庫存</button>
+    <button class="tab-btn" id="tbtn-bounce" onclick="switchTab('bounce')">🔀 搶反彈</button>
+    <button class="tab-btn" id="tbtn-admin" onclick="switchTab('admin')" style="display:none">🛡 管理</button>
+  </div>
+</div>
+
+<!-- ============================================================
+     TAB 1: 掃描選股
+     ============================================================ -->
+<div class="tab-panel active" id="tab-scan">
+<div class="container">
+
+  <!-- 控制列 -->
+  <div class="ctrl">
+    <div class="cg">
+      <label>掃描對象</label>
+      <select id="listType" onchange="onListChange()">
+        <option value="custom">自訂股票代碼</option>
+        <option value="holdings">我的庫存股</option>
+        <option value="twse_all">全上市股票（約1000支）</option>
+        <option value="watchlist">科技熱門股（20支）</option>
+      </select>
+    </div>
+    <div class="cg">
+      <label>自訂代碼（逗號分隔）</label>
+      <input type="text" id="customTickers" value="2330,2317,2454,3008,2382,2395,3034,2308,6505,1301,2412,2002" style="width:300px">
+    </div>
+    <div class="cg">
+      <label>最低評分</label>
+      <select id="minScore">
+        <option value="0">全部</option>
+        <option value="3">3分以上</option>
+        <option value="5" selected>5分以上（推薦）</option>
+        <option value="7">7分以上（嚴格）</option>
+      </select>
+    </div>
+    <div class="cg">
+      <label>最低成交量（張）</label>
+      <select id="minVol">
+        <option value="500">500張以上</option>
+        <option value="1000" selected>1,000張以上</option>
+        <option value="3000">3,000張以上</option>
+        <option value="5000">5,000張以上</option>
+        <option value="10000">10,000張以上</option>
+      </select>
+    </div>
+    <div class="cg">
+      <label>歷史月份數</label>
+      <select id="months">
+        <option value="3" selected>3個月</option>
+        <option value="6">6個月</option>
+      </select>
+    </div>
+    <button class="btn btn-primary" id="scanBtn" onclick="startScan()">🔍 開始掃描</button>
+    <button class="btn btn-warn" id="stopBtn" onclick="stopScan()" style="display:none">⏹ 停止</button>
+    <button class="btn btn-secondary" onclick="exportCSV()">📥 匯出 CSV</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="lbl">今日量篩出</div><div class="val yellow" id="sFiltered">—</div></div>
+    <div class="stat"><div class="lbl">掃描</div><div class="val blue" id="sTotal">—</div></div>
+    <div class="stat"><div class="lbl">符合條件</div><div class="val green" id="sPass">—</div></div>
+    <div class="stat"><div class="lbl">高分 ≥7</div><div class="val green" id="sHigh">—</div></div>
+    <div class="stat"><div class="lbl">有警示</div><div class="val red" id="sWarn">—</div></div>
+    <div class="stat"><div class="lbl">更新時間</div><div class="val" style="font-size:12px;color:var(--text2)" id="sTime">—</div></div>
+  </div>
+
+  <!-- 進度條 -->
+  <div class="prog" id="progBox">
+    <div class="prog-txt" id="progTxt">準備中...</div>
+    <div class="prog-bar"><div class="prog-fill prog-fill-blue" id="progFill"></div></div>
+  </div>
+
+  <!-- 結果表格 -->
+  <div class="tbl-wrap">
+    <div class="tbl-head">
+      <h2>🎯 篩選結果</h2>
+      <span style="font-size:12px;color:var(--text2)" id="tblInfo">等待掃描</span>
+    </div>
+    <div style="overflow-x:auto">
+    <table id="mainTable">
+      <thead><tr>
+        <th onclick="sortBy('score')">評分 ↕</th>
+        <th onclick="sortBy('code')">代碼/名稱 ↕</th>
+        <th onclick="sortBy('price')">收盤 ↕</th>
+        <th onclick="sortBy('change')">漲跌% ↕</th>
+        <th onclick="sortBy('vol')">成交量 ↕</th>
+        <th>MA排列<br><span style="font-size:9px;font-weight:400">5·10·20·60</span></th>
+        <th onclick="sortBy('bias')">乖離MA20 ↕</th>
+        <th onclick="sortBy('kd')">KD ↕</th>
+        <th onclick="sortBy('macd')">MACD ↕</th>
+        <th>符合訊號</th>
+        <th>⚠️ 警示</th>
+      </tr></thead>
+      <tbody id="mainBody">
+        <tr><td colspan="11"><div class="empty-state">點擊「開始掃描」以載入資料</div></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="pagination" id="paginationBox" style="display:none"></div>
+  </div>
+
+</div>
+</div>
+
+<!-- ============================================================
+     TAB 2: 我的庫存
+     ============================================================ -->
+<div class="tab-panel" id="tab-portfolio">
+<div class="container">
+
+  <!-- 資金設定面板 -->
+  <div class="card">
+    <div class="card-title">💰 資金設定 <span style="font-size:10px;font-weight:400">（存於瀏覽器，不上傳）</span></div>
+    <div class="money-grid">
+      <div class="money-field">
+        <label>總資產（元）</label>
+        <input type="number" id="totalAsset" placeholder="e.g. 5000000" oninput="updateMoneySummary()">
+        <div class="hint">個人可運用的總資金</div>
+      </div>
+      <div class="money-field">
+        <label>股市投入上限（元）</label>
+        <input type="number" id="stockBudget" placeholder="e.g. 2500000" oninput="updateMoneySummary()">
+        <div class="hint">Josh規則：不超過總資產 50%</div>
+      </div>
+      <div class="money-field">
+        <label>帳戶可用資金（元）</label>
+        <input type="number" id="availableCash" placeholder="e.g. 800000" oninput="updateMoneySummary()">
+        <div class="hint">券商帳戶目前剩餘現金</div>
+      </div>
+      <div class="money-field">
+        <label>單筆停損比例（%）</label>
+        <input type="number" id="stopLossPct" value="5" min="1" max="15" step="0.5" oninput="updateMoneySummary()">
+        <div class="hint">Josh規則：固定 5%</div>
+      </div>
+      <div class="money-field">
+        <label>單筆最大虧損容忍（元）</label>
+        <input type="number" id="maxLossPerTrade" placeholder="e.g. 30000" oninput="updateMoneySummary()">
+        <div class="hint">每次操作最多賠多少</div>
+      </div>
+    </div>
+    <div class="money-summary" id="moneySummary"></div>
+  </div>
+
+  <!-- 資金概覽 -->
+  <div class="card">
+    <div class="card-title">💼 資金概覽</div>
+    <div class="stats" id="portStats" style="margin-bottom:0"></div>
+  </div>
+
+  <!-- 操作按鈕 -->
+  <div class="card" style="padding:12px 16px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <button class="btn btn-primary" onclick="openModal('addModal')">➕ 新增持股</button>
+      <button class="btn btn-orange" onclick="openImageModal()">🖼 上傳圖片更新庫存</button>
+      <button class="btn btn-secondary" onclick="openModal('importModal')">📥 批次匯入</button>
+      <button class="btn btn-green" onclick="analyzePortfolio()">📊 技術分析</button>
+      <button class="btn btn-secondary" onclick="refreshPortfolioPrices(this)">🔄 更新報價</button>
+      <button class="btn btn-secondary" onclick="exportPortfolioCSV()">📤 匯出 CSV</button>
+      <button class="btn btn-warn" onclick="clearPortfolio()">🗑 清空庫存</button>
+    </div>
+  </div>
+
+  <!-- 持股表格 -->
+  <div class="tbl-wrap">
+    <div class="tbl-head"><h2>📋 持股清單</h2><span id="portCount" style="font-size:12px;color:var(--text2)"></span></div>
+    <div style="overflow-x:auto">
+    <table class="port-tbl">
+      <thead><tr>
+        <th onclick="portSortBy('code')">代碼 ↕</th><th onclick="portSortBy('name')">名稱 ↕</th><th onclick="portSortBy('qty')">持股(股) ↕</th><th onclick="portSortBy('cost')">成本價 ↕</th>
+        <th onclick="portSortBy('cur')">現價 ↕</th><th onclick="portSortBy('pnlPct')">損益% ↕</th><th onclick="portSortBy('pnl')">損益金額 ↕</th><th onclick="portSortBy('mkt')">市值 ↕</th><th>操作</th>
+      </tr></thead>
+      <tbody id="portBody">
+        <tr><td colspan="9"><div class="empty-state">尚無持股。點擊「新增持股」或「批次匯入」。</div></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <!-- 技術分析結果 -->
+  <div id="holdingsAnalysis" style="display:none;margin-top:16px">
+    <div class="tbl-wrap">
+      <div class="tbl-head">
+        <h2>📊 庫存股技術面評估</h2>
+        <span style="font-size:12px;color:var(--text2)" id="holdingsSummary"></span>
+      </div>
+      <div id="holdingsBody"></div>
+    </div>
+  </div>
+
+  <!-- 技術分析進度 -->
+  <div class="prog" id="portProgBox" style="margin-top:14px">
+    <div class="prog-txt" id="portProgTxt">分析中...</div>
+    <div class="prog-bar"><div class="prog-fill prog-fill-blue" id="portProgFill"></div></div>
+  </div>
+
+</div>
+</div>
+
+<!-- ============================================================
+     TAB 3: 搶反彈
+     ============================================================ -->
+<div class="tab-panel" id="tab-bounce">
+<div class="container">
+
+  <div class="notice">
+    <strong>⚠️ 搶反彈為逆勢短線操作</strong>，適用於股價已大幅下跌、出現止跌訊號的個股。<br>
+    <strong>目標：</strong>反彈至 MA20 或前壓力，通常 5–8% 獲利目標。<br>
+    <strong>紀律：</strong>只進第一根反彈K棒，不追第二根；跌破反彈K棒低點立即停損；絕不攤平。
+  </div>
+
+  <!-- 控制列 -->
+  <div class="ctrl">
+    <div class="cg">
+      <label>最低成交量（張）</label>
+      <select id="bMinVol">
+        <option value="500">500張以上</option>
+        <option value="1000" selected>1,000張以上</option>
+        <option value="3000">3,000張以上</option>
+      </select>
+    </div>
+    <div class="cg">
+      <label>最大乖離MA20（%）</label>
+      <select id="bMaxBias">
+        <option value="-5">-5% 以下</option>
+        <option value="-8" selected>-8% 以下</option>
+        <option value="-12">-12% 以下</option>
+        <option value="-15">-15% 以下（深跌）</option>
+      </select>
+    </div>
+    <div class="cg">
+      <label>歷史月份數</label>
+      <select id="bMonths">
+        <option value="3">3個月</option>
+        <option value="6" selected>6個月</option>
+      </select>
+    </div>
+    <button class="btn btn-orange" id="bScanBtn" onclick="startBounceScan()">🔀 開始搶反彈掃描</button>
+    <button class="btn btn-warn" id="bStopBtn" onclick="stopBounceScan()" style="display:none">⏹ 停止</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="lbl">掃描支數</div><div class="val yellow" id="bsTotal">—</div></div>
+    <div class="stat"><div class="lbl">候選股</div><div class="val orange" id="bsPass">—</div></div>
+    <div class="stat"><div class="lbl">高分 ≥6</div><div class="val orange" id="bsHigh">—</div></div>
+    <div class="stat"><div class="lbl">更新時間</div><div class="val" style="font-size:12px;color:var(--text2)" id="bsTime">—</div></div>
+  </div>
+
+  <!-- 進度條 -->
+  <div class="prog" id="bProgBox">
+    <div class="prog-txt" id="bProgTxt">準備中...</div>
+    <div class="prog-bar"><div class="prog-fill prog-fill-orange" id="bProgFill"></div></div>
+  </div>
+
+  <!-- 訊號說明 -->
+  <div class="card" style="padding:10px 16px">
+    <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px">
+      <span class="tag to">KD&lt;20金叉</span>
+      <span class="tag to">錘子線</span>
+      <span class="tag to">看漲吞噬</span>
+      <span class="tag to">量&gt;均量</span>
+      <span class="tag ty">RSI&lt;30</span>
+      <span class="tag ty">前低支撐</span>
+      <span class="tag tb">KD低位</span>
+      <span class="tag tr">下跌趨勢</span>
+      <span class="tag tr">MA20↓</span>
+    </div>
+  </div>
+
+  <!-- 結果表格 -->
+  <div class="tbl-wrap" id="bounceTableWrap" style="display:none">
+    <div class="tbl-head">
+      <h2>🔀 搶反彈候選股</h2>
+      <span style="font-size:12px;color:var(--text2)" id="bTblInfo"></span>
+    </div>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th onclick="bounceSortBy('score')">彈分 ↕</th>
+        <th>代碼/名稱</th>
+        <th onclick="bounceSortBy('price')">收盤 ↕</th>
+        <th onclick="bounceSortBy('change')">漲跌% ↕</th>
+        <th onclick="bounceSortBy('vol')">成交量 ↕</th>
+        <th onclick="bounceSortBy('bias')">乖離MA20 ↕</th>
+        <th onclick="bounceSortBy('kd')">KD ↕</th>
+        <th onclick="bounceSortBy('rsi')">RSI ↕</th>
+        <th>目標價</th>
+        <th>訊號</th>
+        <th>警示</th>
+      </tr></thead>
+      <tbody id="bounceBody">
+        <tr><td colspan="11"><div class="empty-state">點擊「開始搶反彈掃描」</div></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="pagination" id="bPaginationBox" style="display:none"></div>
+  </div>
+
+</div>
+</div>
+
+<!-- ===== MODAL: 新增持股 ===== -->
+<div class="modal-bg" id="addModal">
+  <div class="modal">
+    <h3>➕ 新增持股</h3>
+    <div class="modal-row">
+      <div class="modal-field"><label>股票代號</label><input type="text" id="addCode" placeholder="e.g. 2330" maxlength="6"></div>
+      <div class="modal-field"><label>股票名稱（選填）</label><input type="text" id="addName" placeholder="自動查詢可留空"></div>
+    </div>
+    <div class="modal-row three">
+      <div class="modal-field"><label>持股股數</label><input type="number" id="addQty" placeholder="e.g. 1000" min="1"></div>
+      <div class="modal-field"><label>成本價（元/股）</label><input type="number" id="addCost" placeholder="e.g. 580.5" step="0.01"></div>
+      <div class="modal-field"><label>備註（選填）</label><input type="text" id="addNote" placeholder="e.g. 第一筆"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeModal('addModal')">取消</button>
+      <button class="btn btn-primary" onclick="addHolding()">新增</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     TAB 4: 管理（只有管理者看得到）
+     ============================================================ -->
+<div class="tab-panel" id="tab-admin">
+<div class="container">
+  <div class="tbl-wrap" style="margin-bottom:16px">
+    <div class="tbl-head"><h2>🛡 使用者管理</h2>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-secondary" style="padding:5px 12px;font-size:12px" onclick="openSourcesModal()">🔌 資料來源設定</button>
+        <button class="btn btn-secondary" style="padding:5px 12px;font-size:12px" onclick="loadAdminUsers()">🔄 重新整理</button>
+      </div></div>
+    <div style="overflow-x:auto">
+    <table class="port-tbl">
+      <thead><tr><th>ID</th><th>帳號</th><th>建立時間</th><th>最後登入</th><th>持股數</th><th>總成本</th><th>庫存更新</th><th>操作</th></tr></thead>
+      <tbody id="adminUserBody"></tbody>
+    </table>
+    </div>
+  </div>
+  <div class="tbl-wrap" id="adminDetail" style="display:none"></div>
+  <p style="font-size:11px;color:var(--text2);margin-top:12px">密碼以 scrypt 加密保存，無法查看原文。使用者忘記密碼時請用「重設密碼」。</p>
+</div>
+</div>
+
+<!-- ===== 登入畫面 ===== -->
+<div class="login-overlay" id="loginOverlay">
+  <div class="login-box">
+    <h2>📈 台股掃描器</h2>
+    <h3 id="authTitle">登入</h3>
+    <form onsubmit="submitAuth();return false">
+      <div class="modal-field" style="margin-bottom:10px"><label>帳號</label><input type="text" id="authUser" autocomplete="username" maxlength="20"></div>
+      <div class="modal-field" style="margin-bottom:10px"><label>密碼</label><input type="password" id="authPass" autocomplete="current-password" maxlength="128"></div>
+      <div class="modal-field" style="margin-bottom:10px;display:none" id="authPass2Row"><label>再輸入一次密碼</label><input type="password" id="authPass2" autocomplete="new-password" maxlength="128"></div>
+      <p id="authRegNote" style="display:none;font-size:11px;color:var(--text2);line-height:1.6;margin-bottom:10px">帳號 2–20 字（英數字、底線或中文），密碼至少 6 字元。<br>管理者 Josh 可以查看所有帳號的庫存與資金設定。</p>
+      <div id="authMsg" style="color:var(--red);font-size:12px;min-height:18px;margin-bottom:6px"></div>
+      <button type="submit" class="btn btn-primary" id="authSubmit" style="width:100%">登入</button>
+    </form>
+    <div id="authSwitch" style="font-size:12px;color:var(--text2);margin-top:12px;text-align:center"></div>
+  </div>
+</div>
+
+<!-- ===== MODAL: 資料來源設定 ===== -->
+<div class="modal-bg" id="sourcesModal">
+  <div class="modal" style="width:560px">
+    <h3>🔌 資料來源設定</h3>
+    <div style="font-size:12px;color:var(--text2);line-height:1.7;margin-bottom:12px">
+      <b>免設定：</b>證交所日資料<span class="srv-only">、櫃買中心、證交所即時報價（盤中當天資料）、Yahoo（還原股價備援）</span>。<br>
+      <b>富果（建議）：</b>到 <a href="https://developer.fugle.tw/" target="_blank" rel="noopener" style="color:var(--blue)">developer.fugle.tw</a> 註冊、申請免費 API 金鑰。提供盤中即時報價、還原股價（處理除權息／分割／減資）<span class="sa-only">、上櫃股資料</span>，並用來交叉核對報價。免費版每分鐘 60 次。<br>
+      <b>FinMind（選填）：</b>到 <a href="https://finmindtrade.com/" target="_blank" rel="noopener" style="color:var(--blue)">finmindtrade.com</a> 註冊取得 Token，當作日資料備援。不登入的額度很小。<br>
+      <span id="srcWhere"></span>
+    </div>
+    <div id="srcStatus" style="font-size:12px;margin-bottom:10px"></div>
+    <div class="modal-field" style="margin-bottom:10px"><label>富果 API 金鑰（留空＝不變更）</label>
+      <div style="display:flex;gap:6px"><input type="password" id="srcFugle" autocomplete="off"><button class="btn btn-secondary" style="padding:4px 10px" onclick="clearSource('fugle')">清除</button></div></div>
+    <div class="modal-field" style="margin-bottom:10px"><label>FinMind Token（留空＝不變更）</label>
+      <div style="display:flex;gap:6px"><input type="password" id="srcFinmind" autocomplete="off"><button class="btn btn-secondary" style="padding:4px 10px" onclick="clearSource('finmind')">清除</button></div></div>
+    <div id="srcMsg" style="font-size:12px;min-height:18px"></div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeModal('sourcesModal')">關閉</button>
+      <button class="btn btn-primary" onclick="saveSources()">儲存並測試</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== MODAL: 圖片更新庫存 ===== -->
+<div class="modal-bg" id="imageModal">
+  <div class="modal" style="width:900px">
+    <h3 class="orange">🖼 上傳圖片更新庫存</h3>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:10px;line-height:1.7">
+      上傳券商 App 的庫存截圖，<strong>可一次選多張</strong>，也可以直接按 <strong>Ctrl+V</strong> 貼上截圖。多張圖片的結果會合併，重複的股票只算一次。<br>
+      圖片只在你的瀏覽器內辨識，不會上傳。<strong style="color:var(--orange)">按「覆蓋今日庫存」後，會以下方清單完全取代目前庫存。</strong>
+    </p>
+    <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px">
+      <button class="btn btn-secondary" onclick="document.getElementById('ocrFile').click()">📁 加入圖片</button>
+      <input type="file" id="ocrFile" accept="image/*" multiple style="display:none" onchange="handleImageUpload(event)">
+      <button class="btn btn-secondary" onclick="resetOcr()">↺ 全部清除</button>
+      <div class="modal-field" style="width:150px">
+        <label>圖片中的數量單位</label>
+        <select id="ocrUnit"><option value="1">股</option><option value="1000">張（×1000）</option></select>
+      </div>
+      <span id="ocrStatus" style="font-size:12px;color:var(--text2)"></span>
+    </div>
+    <div id="ocrThumbs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+    <div id="ocrCols" style="display:none;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;background:var(--bg3);border-radius:6px;font-size:12px">
+      <span style="color:var(--text2)">數字欄位對應（依你的券商畫面調整一次，下次會記住）：</span>
+      <div class="modal-field" style="width:130px"><label>數量是第幾個數字</label><select id="ocrQtyIdx" onchange="onOcrColChange()"></select></div>
+      <div class="modal-field" style="width:130px"><label>成本價是第幾個數字</label><select id="ocrCostIdx" onchange="onOcrColChange()"></select></div>
+    </div>
+    <div id="ocrPreview" style="max-height:340px;overflow:auto"></div>
+    <button class="btn btn-secondary" style="margin-top:8px;padding:4px 10px;font-size:12px" onclick="ocrRows.push({code:'',name:'',qty:0,cost:0,nums:[],img:'手動',edited:true});renderOcrPreview()">＋ 加一列</button>
+    <details style="margin-top:10px">
+      <summary style="font-size:12px;color:var(--text2);cursor:pointer">查看 OCR 原始文字</summary>
+      <div class="modal-field" style="margin-top:6px"><textarea id="ocrRaw" readonly></textarea></div>
+    </details>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeModal('imageModal')">取消</button>
+      <button class="btn btn-orange" id="ocrApplyBtn" onclick="applyOcrHoldings()" disabled>覆蓋今日庫存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== MODAL: 批次匯入 ===== -->
+<div class="modal-bg" id="importModal">
+  <div class="modal">
+    <h3>📥 批次匯入持股</h3>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:10px">每行一筆，格式：<code style="color:var(--yellow)">代號,股數,成本價,名稱(選填),備註(選填)</code><br>範例：<code style="color:var(--text)">2330,1000,580.5,台積電</code></p>
+    <div class="modal-field">
+      <textarea id="importText" placeholder="2330,1000,580.5,台積電&#10;2317,2000,120.0,鴻海&#10;0050,500,138.5,元大台灣50"></textarea>
+    </div>
+    <div style="margin-top:8px">
+      <button class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()">📁 從 CSV 檔案匯入</button>
+      <input type="file" id="importFileInput" accept=".csv,.txt" style="display:none" onchange="loadImportFile(event)">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeModal('importModal')">取消</button>
+      <button class="btn btn-primary" onclick="importHoldings()">匯入</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const WATCHLIST=['2330','2317','2454','3008','2382','2379','2395','3034','2308','6505','1301','2002','1303','5871','2882','2881','2886','2891','2912','1216'];
+
+// ============================================================
+// API / 工具
+// ============================================================
+function esc(s){
+  return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function api(path,opts={}){
+  const init={method:opts.method||'GET',headers:{},credentials:'same-origin'};
+  if(opts.body!==undefined){init.headers['Content-Type']='application/json';init.body=JSON.stringify(opts.body);}
+  const r=await fetch(path,init);
+  let d={};
+  try{d=await r.json();}catch{}
+  if(r.status===401&&!opts.noAuthRedirect){showLogin();}
+  if(!r.ok) throw Object.assign(new Error(d.error||('HTTP '+r.status)),{status:r.status});
+  return d;
+}
+
+// ============================================================
+// 使用者 / 庫存狀態（存在 NAS 伺服器）
+// ============================================================
+let currentUserInfo=null;
+let portfolio=[];
+let portfolioUpdatedAt=null;
+
+async function loadPortfolio(){
+  if(MODE==='standalone'){portfolio=SA.get('portfolio',[]);portfolioUpdatedAt=SA.get('portfolio_at',null);return;}
+  const d=await api('/api/data/portfolio');
+  portfolio=Array.isArray(d.data)?d.data:[];
+  portfolioUpdatedAt=d.updatedAt;
+}
+let savePortfolioTimer=null;
+function savePortfolio(){
+  portfolioUpdatedAt=new Date().toISOString();
+  if(MODE==='standalone'){SA.set('portfolio',portfolio);SA.set('portfolio_at',portfolioUpdatedAt);return;}
+  clearTimeout(savePortfolioTimer);
+  savePortfolioTimer=setTimeout(async()=>{
+    try{await api('/api/data/portfolio',{method:'PUT',body:{data:portfolio}});}
+    catch(e){alert('庫存儲存失敗：'+e.message);}
+  },300);
+}
+
+// ============================================================
+// SCAN 狀態
+// ============================================================
+let scanResults=[];
+let sortKey='score',sortAsc=false;
+let scanning=false,shouldStop=false;
+let currentPage=1;
+const PAGE_SIZE=50;
+
+let bounceResults=[];
+let bounceSortKey='score',bounceSortAsc=false;
+let bounceScanning=false,bShouldStop=false;
+let bouncePage=1;
+
+// ============================================================
+// TAB SWITCHING
+// ============================================================
+function switchTab(tab){
+  document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b=>{
+    b.classList.remove('active','active-orange');
+  });
+  document.getElementById('tab-'+tab).classList.add('active');
+  const btn=document.getElementById('tbtn-'+tab);
+  if(tab==='bounce') btn.classList.add('active-orange');
+  else btn.classList.add('active');
+  if(tab==='admin'){loadAdminUsers();return;}
+  if(tab==='portfolio'){
+    renderPortfolio();
+    if(!autoPriceTried&&portfolio.some(h=>h.curPrice==null)){autoPriceTried=true;refreshPortfolioPrices();}
+  }
+}
+
+// ============================================================
+// MODAL
+// ============================================================
+function openModal(id){document.getElementById(id).classList.add('open');}
+function closeModal(id){document.getElementById(id).classList.remove('open');}
+document.querySelectorAll('.modal-bg').forEach(m=>{
+  m.addEventListener('click',e=>{if(e.target===m) m.classList.remove('open');});
+});
+
+// ============================================================
+// 資料層：伺服器版（電腦／NAS）與單機版（手機網頁）共用
+//   伺服器版：所有市場資料經由後端代抓（可用證交所即時、櫃買中心、Yahoo 等瀏覽器讀不到的來源）
+//   單機版：瀏覽器直接連證交所、富果、FinMind（這幾個允許網頁直接讀取）
+// ============================================================
+let MODE='server';
+const SA={
+  get:(k,d=null)=>{try{const v=localStorage.getItem('sa_'+k);return v==null?d:JSON.parse(v);}catch{return d;}},
+  set:(k,v)=>localStorage.setItem('sa_'+k,JSON.stringify(v)),
+};
+const numS=s=>{const v=parseFloat(String(s??'').replace(/,/g,''));return Number.isFinite(v)?v:NaN;};
+const rocIso=s=>{const [y,m,d]=String(s).trim().split('/');return `${+y+1911}-${m}-${d}`;};
+const ymdIso=s=>(s=String(s||''),/^\d{8}$/.test(s)?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6)}`:null);
+const isoDay=d=>(d instanceof Date?d.toISOString():String(d)).slice(0,10);
+const md=d=>isoDay(d).slice(5).replace('-','/');
+function tpeNow(){const s=new Date().toLocaleString('sv-SE',{timeZone:'Asia/Taipei'});return {date:s.slice(0,10),time:s.slice(11,19)};}
+// 盤前到收盤後一小時內才需要即時報價；其他時間日資料已是最新
+function needRealtime(){
+  const n=tpeNow(),wd=new Date(n.date+'T12:00:00+08:00').getUTCDay();
+  return wd>=1&&wd<=5&&n.time>='08:30:00'&&n.time<'15:30:00';
+}
+
+// ---- 單機版：直接連線（依主機限速）----
+const clientHosts={};
+function clientThrottle(host,gap,fn){
+  const s=clientHosts[host]||(clientHosts[host]={chain:Promise.resolve(),last:0});
+  const run=s.chain.then(async()=>{const w=Math.max(0,s.last+gap-Date.now());if(w) await sleep(w);s.last=Date.now();return fn();});
+  s.chain=run.catch(()=>{});
+  return run;
+}
+function directJson(url,{headers={},gap=350}={}){
+  return clientThrottle(new URL(url).host,gap,async()=>{
+    const r=await fetch(url,{headers});
+    if(r.status===401) throw new Error('金鑰無效 (401)');
+    if(r.status===402||r.status===429) throw new Error('額度用完 ('+r.status+')');
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.json();
+  });
+}
+const FUGLE_BASE='https://api.fugle.tw/marketdata/v1.0/stock';
+const saFugleKey=()=>SA.get('fugle_key','');
+const saFinmindToken=()=>SA.get('finmind_token','');
+const saFugle=p=>{const k=saFugleKey();if(!k) return Promise.reject(new Error('未設定富果金鑰'));return directJson(FUGLE_BASE+p,{headers:{'X-API-KEY':k},gap:1100});};
+function parseFugleQuote(d,code){
+  const price=d.lastPrice||d.closePrice||null;
+  if(!price) return null;
+  const t=d.lastUpdated?new Date(Number(d.lastUpdated)/1000+8*3600e3).toISOString().slice(11,19):null;
+  return {price,open:d.openPrice||null,high:d.highPrice||null,low:d.lowPrice||null,volume:(d.total&&d.total.tradeVolume)||0,
+    ref:d.referencePrice||d.previousClose||null,date:d.date||null,time:t,name:d.name||code,source:'富果'};
+}
+function parseTwseMonth(d){
+  if(d.stat!=='OK'||!Array.isArray(d.data)) return [];
+  return d.data.map(r=>({date:rocIso(r[0]),open:numS(r[3]),high:numS(r[4]),low:numS(r[5]),close:numS(r[6]),volume:numS(r[1])/1000,
+    ...(/^\s*X/i.test(String(r[7]||''))?{flag:'X'}:{})})).filter(b=>Number.isFinite(b.close));
+}
+// 報價多方核對（單機版用；伺服器版由後端做同樣的事）
+function pickQuote(c,off,rts){
+  const cands=[];
+  if(off) cands.push({...off,official:true});
+  rts.filter(x=>x&&x.price).forEach(x=>cands.push({...x,realtime:true}));
+  if(!cands.length) return null;
+  const latest=cands.reduce((a,b)=>((b.date||'')>a?b.date:a),'');
+  const same=cands.filter(x=>(x.date||'')===latest);
+  const pick=same.find(x=>x.official)||same[0];
+  const ps=same.map(x=>x.price);
+  const spread=ps.length>1?(Math.max(...ps)-Math.min(...ps))/Math.min(...ps):0;
+  return {price:pick.price,name:(off&&off.name)||pick.name||c,source:pick.source,date:pick.date||null,time:pick.time||null,
+    intraday:!!pick.realtime&&!!pick.time&&pick.time<'13:30:00',ref:(rts.find(x=>x&&x.ref)||{}).ref||null,conflict:spread>0.005,
+    checks:cands.map(x=>({source:x.source,price:x.price,date:x.date||null,time:x.time||null}))};
+}
+
+const saMarketOf={};
+let saPricesCache=null;
+const saMarket={
+  async prices(){
+    if(saPricesCache&&saPricesCache.exp>Date.now()) return saPricesCache.value;
+    const prices={};
+    const d=await directJson('https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&type=ALLBUT0999');
+    const date=ymdIso(d.date||(d.params&&d.params.date));
+    for(const t of (d.tables||[])){
+      if(!t.fields||!t.data||String(t.fields[0]).trim()!=='證券代號') continue;
+      const ci=t.fields.findIndex(f=>String(f).trim()==='收盤價');
+      if(ci<0) continue;
+      t.data.forEach(r=>{
+        const c=String(r[0]).trim(),p=numS(r[ci]);
+        saMarketOf[c]='twse';
+        prices[c]={price:p>0?p:null,name:String(r[1]).trim(),market:'twse',source:'證交所',date,
+          vol:numS(r[2])/1000,chg:(String(r[9]||'').includes('-')?-1:String(r[9]||'').includes('+')?1:0)*(numS(r[10])||0)};
+      });
+    }
+    // 有富果金鑰時，補上上櫃股票名稱
+    if(saFugleKey()){
+      try{
+        const t=await saFugle('/intraday/tickers?type=EQUITY&exchange=TPEx');
+        (t.data||[]).forEach(x=>{if(x.symbol&&!prices[x.symbol]){prices[x.symbol]={price:null,name:x.name,market:'tpex',source:'富果'};saMarketOf[x.symbol]='tpex';}});
+      }catch(e){console.warn('富果上櫃清單',e);}
+    }
+    const value={prices,errors:[]};
+    saPricesCache={exp:Date.now()+10*60e3,value};
+    return value;
+  },
+  async listed(){
+    const {prices}=await this.prices();
+    return Object.entries(prices).filter(([,v])=>v.market==='twse'&&v.price>0).map(([code,v])=>{
+      const prev=v.price-v.chg;
+      return {code,name:v.name,close:v.price,vol:v.vol,chgPct:prev>0?v.chg/prev*100:0};
+    });
+  },
+  async month(code,ym){
+    if(saMarketOf[code]!=='tpex'){
+      try{
+        const bars=parseTwseMonth(await directJson(`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?stockNo=${code}&date=${ym}01&response=json`));
+        if(bars.length){saMarketOf[code]='twse';return {bars,market:'twse',source:'證交所'};}
+      }catch(e){}
+    }
+    const tok=saFinmindToken();
+    if(tok){
+      try{
+        const y=+ym.slice(0,4),m=+ym.slice(4),last=new Date(Date.UTC(y,m,0)).getUTCDate();
+        const d=await directJson(`https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=${code}&start_date=${ym.slice(0,4)}-${ym.slice(4)}-01&end_date=${ym.slice(0,4)}-${ym.slice(4)}-${last}&token=${encodeURIComponent(tok)}`,{gap:500});
+        const bars=(d.data||[]).map(r=>({date:r.date,open:r.open,high:r.max,low:r.min,close:r.close,volume:r.Trading_Volume/1000})).filter(b=>b.close>0);
+        if(bars.length) return {bars,market:null,source:'FinMind'};
+      }catch(e){}
+    }
+    return {bars:[],source:null,market:null};
+  },
+  // 一次抓整段（富果還原股價）；證交所查不到時（多半是上櫃股）用
+  async history(code,from,to){
+    if(!saFugleKey()) return null;
+    const d=await saFugle(`/historical/candles/${encodeURIComponent(code)}?from=${from}&to=${to}&fields=open,high,low,close,volume&sort=asc&adjusted=true`);
+    const bars=(d.data||[]).map(b=>({date:String(b.date).slice(0,10),open:b.open,high:b.high,low:b.low,close:b.close,volume:(b.volume||0)/1000}));
+    if(bars.length) saMarketOf[code]=d.exchange==='TPEx'?'tpex':'twse';
+    return {bars,source:'富果',adjusted:true};
+  },
+  async adjref(code,from,to){
+    if(!saFugleKey()) return null;
+    const d=await saFugle(`/historical/candles/${encodeURIComponent(code)}?from=${from}&to=${to}&fields=close&sort=asc&adjusted=true`);
+    return {source:'富果',series:(d.data||[]).map(b=>({date:String(b.date).slice(0,10),close:b.close}))};
+  },
+  // 富果免費版每分鐘 60 次，超過 40 支就不抓即時報價
+  async realtime(codes){
+    const out={};
+    if(!saFugleKey()||codes.length>40) return out;
+    for(const c of codes){try{const q=parseFugleQuote(await saFugle(`/intraday/quote/${encodeURIComponent(c)}`),c);if(q) out[c]=q;}catch(e){}}
+    return out;
+  },
+  async quotes(codes){
+    let base={prices:{}};
+    try{base=await this.prices();}catch(e){console.warn(e);}
+    const rt=await this.realtime(codes).catch(()=>({}));
+    const out={};
+    for(const c of codes){
+      const off=base.prices[c]&&base.prices[c].price?base.prices[c]:null;
+      out[c]=pickQuote(c,off,[rt[c]]);
+    }
+    return out;
+  },
+};
+const serverMarket={
+  month:(code,ym)=>api(`/api/market/month?code=${encodeURIComponent(code)}&ym=${ym}`),
+  listed:async()=>(await api('/api/market/listed')).stocks||[],
+  prices:()=>api('/api/market/prices'),
+  quotes:async codes=>(await api('/api/market/quotes?codes='+encodeURIComponent(codes.join(',')))).prices||{},
+  async realtime(codes){
+    const out={};
+    for(let i=0;i<codes.length;i+=300){
+      const d=await api('/api/market/realtime?codes='+encodeURIComponent(codes.slice(i,i+300).join(',')));
+      Object.assign(out,d.quotes||{});
+    }
+    return out;
+  },
+  adjref:(code,from,to)=>api(`/api/market/adjref?code=${encodeURIComponent(code)}&from=${from}&to=${to}`),
+  history:null,
+};
+let market=serverMarket;
+
+// ---- 還原股價：用還原序列（富果／Yahoo）推出每天的調整係數 ----
+// 係數的小變動視為四捨五入誤差（還原價只到小數兩位，低價股誤差較大）：門檻 = max(0.1%, 0.012/股價)
+// 只出現一天又回去的跳動視為資料錯誤
+function applyRefAdjust(bars,series){
+  const ref=new Map(series.map(x=>[x.date,x.close]));
+  const n=bars.length;
+  const k=bars.map(b=>{const a=ref.get(b.date);return a>0&&b.close>0?a/b.close:null;});
+  if(k.filter(v=>v!=null).length<Math.min(5,n)) return null;
+  for(let i=n-2;i>=0;i--) if(k[i]==null) k[i]=k[i+1];
+  for(let i=1;i<n;i++) if(k[i]==null) k[i]=k[i-1];
+  if(k[n-1]==null) return null;
+  const tol=i=>Math.max(0.001,0.012/Math.max(0.01,bars[i].close*k[i]));
+  const near=(a,b,i)=>Math.abs(a/b-1)<tol(i);
+  for(let i=1;i<n-1;i++) if(!near(k[i],k[i-1],i)&&!near(k[i],k[i+1],i)&&near(k[i-1],k[i+1],i)) k[i]=k[i+1];
+  const F=new Array(n),VF=new Array(n),events=[];
+  F[n-1]=1;VF[n-1]=1;
+  for(let i=n-2;i>=0;i--){
+    const r=k[i]/k[i+1];
+    if(near(k[i],k[i+1],i)){F[i]=F[i+1];VF[i]=VF[i+1];continue;}
+    const split=r<0.67||r>1.5;
+    F[i]=F[i+1]*r;VF[i]=split?VF[i+1]/r:VF[i+1];
+    events.push({date:bars[i+1].date,factor:r,split});
+  }
+  return {events:events.reverse(),bars:bars.map((b,i)=>({...b,open:b.open*F[i],high:b.high*F[i],low:b.low*F[i],close:b.close*F[i],volume:b.volume*VF[i]}))};
+}
+// 把第 i 根之前的 K 棒乘上係數 f（分割類大幅變動時，成交量反向調整）
+function scaleBefore(bars,i,f){
+  const split=f<0.67||f>1.5;
+  for(let j=0;j<i;j++){const b=bars[j];b.open*=f;b.high*=f;b.low*=f;b.close*=f;if(split) b.volume/=f;}
+}
+async function adjustHistory(code,bars,meta,from,to){
+  const n=bars.length;
+  const xDays=bars.filter(b=>b.flag==='X').map(b=>b.date);
+  const gaps=[];
+  for(let i=1;i<n;i++){const r=bars[i].close/bars[i-1].close;if(r>1.105||r<0.895) gaps.push(i);}
+  // 台股漲跌幅限制 10%，超過就一定有除權息／分割／減資。
+  // 只有證交所日資料會標出除權息日（X），其他來源（櫃買中心、FinMind、Yahoo）沒有標記，一律查還原資料
+  if(!xDays.length&&!gaps.length&&meta.source==='證交所') return bars;
+  let ref=null;
+  try{ref=await market.adjref(code,from,to);}catch(e){console.warn('還原資料',code,e.message);}
+  if(ref&&ref.series&&ref.series.length){
+    const r=applyRefAdjust(bars,ref.series);
+    if(r){
+      if(r.events.length){meta.adjusted=ref.source+'還原';meta.events=r.events;}
+      return r.bars;
+    }
+  }
+  // 沒有還原資料：大跳空用開盤價估算；除權息日只提醒
+  const out=bars.map(b=>({...b}));
+  for(const i of gaps.slice().reverse()){
+    const est=out[i].open/out[i-1].close;
+    if(est>1.105||est<0.895){
+      scaleBefore(out,i,est);
+      meta.events.push({date:out[i].date,factor:est,split:est<0.67||est>1.5,estimated:true});
+      meta.warnings.push(`${md(out[i].date)}疑似分割／減資(估算還原)`);
+    }
+  }
+  for(const d of xDays) if(!meta.events.some(e=>e.date===d)) meta.warnings.push(`${md(d)}除權息未還原`);
+  if(meta.events.length) meta.adjusted='估算還原';
+  return out;
+}
+
+// ---- 合併當天盤中資料（日資料要收盤後才有今天）----
+async function mergeRealtime(code,bars,meta,rtMap){
+  let rt=rtMap?rtMap[code]:undefined;
+  if(rt===undefined&&needRealtime()){try{rt=(await market.realtime([code]))[code];}catch{rt=null;}}
+  if(!rt||!rt.date) return bars;
+  const last=bars[bars.length-1];
+  if(rt.date>last.date){
+    // 今天是除權息／分割日：參考價和昨收不同，把之前的資料還原
+    if(rt.ref&&last.close>0){
+      const f=rt.ref/last.close;
+      if(Math.abs(f-1)>0.002){
+        bars=bars.map(b=>({...b}));
+        scaleBefore(bars,bars.length,f);
+        meta.events.push({date:rt.date,factor:f,split:f<0.67||f>1.5,fromRef:true});
+        meta.adjusted=meta.adjusted||'參考價還原';
+      }
+    }
+    if(!rt.price) return bars;   // 今天還沒成交
+    const t=rt.time||'13:30:00';
+    const mins=(+t.slice(0,2))*60+(+t.slice(3,5))-540;
+    const frac=Math.min(1,Math.max(0.05,mins/270));
+    bars=bars.concat([{date:rt.date,open:rt.open||rt.price,high:rt.high||rt.price,low:rt.low||rt.price,close:rt.price,
+      volume:rt.volume||0,intraday:frac<1,volFrac:frac}]);
+    meta.intraday={date:rt.date,time:t.slice(0,5),source:rt.source,partial:frac<1};
+  }else if(rt.date===last.date&&rt.price&&last.close>0&&Math.abs(rt.price-last.close)/last.close>0.005){
+    meta.warnings.push(`收盤價不一致(${rt.source} ${rt.price})`);
+  }
+  return bars;
+}
+
+function monthsBack(months){
+  const now=new Date(),yms=[];
+  for(let i=0;i<months;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);yms.push(`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}`);}
+  return yms;
+}
+// 取得歷史 K 線（已還原、已合併盤中資料）。回傳陣列，陣列的 .meta 記錄資料來源與處理
+async function fetchStockHistory(code,months=6,opt={}){
+  const yms=monthsBack(months);
+  const oldest=yms[yms.length-1];
+  const from=`${oldest.slice(0,4)}-${oldest.slice(4)}-01`,to=tpeNow().date;
+  const meta={source:null,market:null,adjusted:null,events:[],warnings:[],intraday:null};
+  let bars=[],preAdjusted=false;
+  const first=await market.month(code,yms[0]).catch(()=>({bars:[]}));
+  if(!(first.bars||[]).length&&market.history){
+    const h=await market.history(code,from,to).catch(()=>null);
+    if(h&&h.bars.length){bars=h.bars;meta.source=h.source;preAdjusted=!!h.adjusted;if(preAdjusted) meta.adjusted=h.source+'還原';}
+  }
+  if(!bars.length){
+    const rest=await Promise.all(yms.slice(1).map(ym=>market.month(code,ym).catch(()=>({bars:[]}))));
+    const all=[first,...rest];
+    bars=all.flatMap(x=>x.bars||[]);
+    meta.source=[...new Set(all.map(x=>x.source).filter(Boolean))].join('、')||null;
+    meta.market=(all.find(x=>x.market)||{}).market||null;
+  }
+  const seen=new Set();
+  bars=bars.filter(b=>b&&b.date&&!seen.has(b.date)&&seen.add(b.date)).sort((a,b)=>a.date<b.date?-1:1);
+  if(bars.length>=2&&!preAdjusted) bars=await adjustHistory(code,bars,meta,from,to);
+  if(bars.length) bars=await mergeRealtime(code,bars,meta,opt.rt);
+  const outBars=bars.map(b=>({...b,date:new Date(b.date)}));
+  outBars.meta=meta;
+  return outBars;
+}
+
+async function fetchAllStocks(minVol=1000){
+  try{
+    const list=await market.listed();
+    return list.filter(s=>s.close>0&&s.vol>=minVol&&/^\d{4}$/.test(s.code));
+  }catch(e){console.error(e);return [];}
+}
+// 股票名稱對照（科技熱門股、自訂代碼也能顯示名稱）
+async function getNameMap(codes=[]){
+  const m=new Map();
+  try{const d=await market.prices();for(const [c,v] of Object.entries(d.prices||{})) if(v.name) m.set(c,v.name);}catch(e){console.warn('名稱清單',e);}
+  portfolio.forEach(h=>{if(h.name&&h.name!==h.code&&!m.has(h.code)) m.set(h.code,h.name);});
+  // 清單裡沒有的（例如證交所暫時擋住），改用即時報價查名稱
+  const missing=codes.filter(c=>!m.has(c)).slice(0,300);
+  if(missing.length){
+    try{const rt=await market.realtime(missing);for(const [c,v] of Object.entries(rt)) if(v&&v.name&&v.name!==c) m.set(c,v.name);}catch(e){console.warn('名稱查詢',e);}
+  }
+  return m;
+}
+// 掃描前一次抓好即時報價
+async function prefetchRealtime(codes){
+  if(!needRealtime()||!codes.length) return {};
+  try{return await market.realtime(codes);}catch(e){console.warn('即時報價',e);return {};}
+}
+// 資料來源／處理標記（顯示在代碼下方，滑鼠移上去看詳情）
+function dataBadge(meta){
+  if(!meta) return '';
+  const parts=[],tip=[];
+  if(meta.intraday){
+    parts.push(meta.intraday.partial?`盤中${meta.intraday.time}`:'今日');
+    tip.push(`今日資料：${meta.intraday.source} ${meta.intraday.time}${meta.intraday.partial?'（量比用預估全日量計算）':''}`);
+  }
+  if(meta.adjusted){
+    parts.push('還原');
+    tip.push(`${meta.adjusted}：${meta.events.map(e=>`${md(e.date)} ×${e.factor.toFixed(4)}${e.split?'(分割/減資)':''}`).join('、')}`);
+  }
+  if(meta.source) tip.push('日資料：'+meta.source);
+  meta.warnings.forEach(w=>tip.push(w));
+  if(!parts.length&&!meta.warnings.length) return '';
+  return ` <span title="${esc(tip.join('\n'))}" style="color:${meta.warnings.length?'var(--red)':'var(--yellow)'};font-size:9px;cursor:help">${parts.join('·')||'⚠'}</span>`;
+}
+
+// ============================================================
+// 技術指標
+// ============================================================
+function sma(arr,n){
+  return arr.map((_,i)=>i<n-1?null:arr.slice(i-n+1,i+1).reduce((a,b)=>a+b,0)/n);
+}
+function ema(arr,n){
+  const k=2/(n+1),out=new Array(arr.length).fill(null);
+  let started=false;
+  for(let i=0;i<arr.length;i++){
+    if(!started&&i>=n-1){out[i]=arr.slice(i-n+1,i+1).reduce((a,b)=>a+b)/n;started=true;}
+    else if(started){out[i]=arr[i]*k+out[i-1]*(1-k);}
+  }
+  return out;
+}
+function calcMACD(closes,f=12,s=26,sig=9){
+  const e12=ema(closes,f),e26=ema(closes,s);
+  const dif=e12.map((v,i)=>v!=null&&e26[i]!=null?v-e26[i]:null);
+  const valid=dif.filter(v=>v!=null);
+  const deaShort=ema(valid,sig);
+  const dea=new Array(dif.length).fill(null);
+  let j=0;
+  for(let i=0;i<dif.length;i++){if(dif[i]!=null)dea[i]=deaShort[j++];}
+  const hist=dif.map((v,i)=>v!=null&&dea[i]!=null?(v-dea[i])*2:null);
+  return{dif,dea,hist};
+}
+function calcKD(H,L,C,n=9){
+  const K=new Array(C.length).fill(null),D=new Array(C.length).fill(null);
+  for(let i=n-1;i<C.length;i++){
+    const hh=Math.max(...H.slice(i-n+1,i+1)),ll=Math.min(...L.slice(i-n+1,i+1));
+    const rsv=hh===ll?50:((C[i]-ll)/(hh-ll))*100;
+    K[i]=i===n-1?rsv:K[i-1]*2/3+rsv/3;
+    D[i]=i===n-1?K[i]:D[i-1]*2/3+K[i]/3;
+  }
+  return{K,D};
+}
+function calcRSI(closes,n=14){
+  const rsi=new Array(closes.length).fill(null);
+  if(closes.length<n+1) return rsi;
+  let gains=0,losses=0;
+  for(let i=1;i<=n;i++){
+    const d=closes[i]-closes[i-1];
+    if(d>0)gains+=d;else losses-=d;
+  }
+  let ag=gains/n,al=losses/n;
+  rsi[n]=al===0?100:100-100/(1+ag/al);
+  for(let i=n+1;i<closes.length;i++){
+    const d=closes[i]-closes[i-1];
+    ag=(ag*(n-1)+Math.max(d,0))/n;
+    al=(al*(n-1)+Math.max(-d,0))/n;
+    rsi[i]=al===0?100:100-100/(1+ag/al);
+  }
+  return rsi;
+}
+
+// ============================================================
+// Josh評分（趨勢追蹤）
+// ============================================================
+function analyze(code,name,bars){
+  if(!bars||bars.length<30) return null;
+  const C=bars.map(b=>b.close),H=bars.map(b=>b.high),L=bars.map(b=>b.low),V=bars.map(b=>b.volume);
+  const n=C.length,i=n-1;
+  const ma5=sma(C,5),ma10=sma(C,10),ma20=sma(C,20),ma60=sma(C,60);
+  const {dif,dea,hist}=calcMACD(C);
+  const {K,D}=calcKD(H,L,C);
+
+  const price=C[i],prev=C[i-1]||price;
+  const chgPct=((price-prev)/prev)*100;
+  // 盤中的成交量只到目前為止，量比改用「預估全日量」
+  const vol=V[i],volEst=bars[i].volFrac?vol/bars[i].volFrac:vol;
+  const vol5=V.slice(Math.max(0,i-5),i).reduce((a,b)=>a+b,0)/Math.min(5,i);
+  const volR=vol5>0?volEst/vol5:1;
+  const meta=bars.meta||null;
+
+  const m5=ma5[i],m10=ma10[i],m20=ma20[i],m60=ma60[i];
+  const m20Slope=m20&&ma20[i-3]?m20-ma20[i-3]:0;
+  const bias20=m20?((price-m20)/m20)*100:0;
+
+  const seg=Math.min(20,n);
+  const rH=H.slice(i-seg+1,i+1),rL=L.slice(i-seg+1,i+1);
+  let hh=0,hl=0;
+  for(let k=4;k<seg;k+=4){if(rH[k]>rH[k-4])hh++;if(rL[k]>rL[k-4])hl++;}
+  const isBull=hh>=2&&hl>=2;
+
+  let score=0;
+  const sigs=[],warns=[];
+
+  // 1. 趨勢 2分
+  if(isBull){score+=2;sigs.push({t:'多頭趨勢',c:'tg'});}
+  else warns.push('趨勢未確認');
+
+  // 2. 均線多排 2分
+  const full=m5&&m10&&m20&&m60&&m5>m10&&m10>m20&&m20>m60;
+  const three=m5&&m10&&m20&&m5>m10&&m10>m20;
+  if(full){score+=2;sigs.push({t:'4線多排',c:'tg'});}
+  else if(three){score+=1;sigs.push({t:'3線多排',c:'ty'});}
+  else warns.push('均線未多排');
+
+  // 3. 站上MA20 1分
+  if(m10&&m20&&price>m10&&price>m20){score+=1;sigs.push({t:'站上MA20',c:'tg'});}
+  else if(m20&&price<m20) warns.push('跌破月線');
+
+  // 4. MA20向上 1分（連續3天確認）
+  const ma20Vals=ma20.slice(Math.max(0,i-4),i+1).filter(v=>v!=null);
+  const ma20Rising3=ma20Vals.length>=3&&
+    ma20Vals[ma20Vals.length-1]>ma20Vals[ma20Vals.length-2]&&
+    ma20Vals[ma20Vals.length-2]>ma20Vals[ma20Vals.length-3];
+  if(ma20Rising3){score+=1;sigs.push({t:'MA20↑',c:'tg'});}
+  else warns.push('MA20未向上');
+
+  // 5. MACD 1分
+  const difV=dif[i],deaV=dea[i],histV=hist[i],histP=hist[i-1];
+  if(difV!=null&&deaV!=null&&difV>0&&difV>deaV){score+=1;sigs.push({t:'MACD多',c:'tb'});}
+  else if(difV!=null&&deaV!=null&&histV!=null&&histP!=null&&histV>histP){score+=.5;sigs.push({t:'MACD改善',c:'ty'});}
+  else warns.push('MACD弱');
+
+  // 6. KD 1分
+  const kv=K[i],dv=D[i];
+  if(kv!=null&&dv!=null&&kv>dv&&kv>50){score+=1;sigs.push({t:'KD黃金叉',c:'tb'});}
+  else if(kv!=null&&dv!=null&&kv>dv){score+=.5;sigs.push({t:'K>D',c:'ty'});}
+  else warns.push('KD弱');
+
+  // 7. 量能 1分
+  if(volR>=1.3){score+=1;sigs.push({t:`量×${volR.toFixed(1)}`,c:'tp'});}
+  else if(volR>=1){score+=.5;}
+
+  // 8. K線強度 1分
+  if(chgPct>=2&&m5&&price>m5){score+=1;sigs.push({t:'紅K破MA5',c:'tg'});}
+  else if(m5&&price>m5){score+=.5;sigs.push({t:'站上MA5',c:'ty'});}
+
+  // 三紅兵（近3根）
+  if(n>=3&&C[i]>C[i-1]&&C[i-1]>C[i-2]&&
+     bars[i].close>bars[i].open&&bars[i-1].close>bars[i-1].open&&bars[i-2].close>bars[i-2].open){
+    score+=0.5;sigs.push({t:'三紅兵',c:'to'});
+  }
+
+  // 乖離過大扣分
+  if(Math.abs(bias20)>15){score=Math.max(0,score-1);warns.push(`乖離${bias20.toFixed(0)}%`);}
+  if(kv!=null&&kv>80&&dv!=null&&kv<dv){warns.push('KD高檔死叉');}
+
+  // 出場警示
+  if(chgPct<=-3&&m5&&price<m5) warns.push('跌破MA5');
+  if(volR>=2&&chgPct>=5) warns.push('高檔爆量');
+  if(kv!=null&&kv>80&&chgPct<-2) warns.push('KD高檔黑K');
+  if(chgPct<=-5) warns.push(`急跌${chgPct.toFixed(1)}%`);
+  if(meta) warns.push(...meta.warnings);
+
+  return{code,name,price,chgPct,vol,volEst,volR,m5,m10,m20,m60,bias20,
+    dif:difV,dea:deaV,hist:histV,K:kv,D:dv,
+    score:Math.min(10,Math.round(score*10)/10),sigs,warns,isBull,
+    lastDate:bars[i].date,meta};
+}
+
+// ============================================================
+// 搶反彈評分
+// ============================================================
+function analyzeBounce(code,name,bars,maxBias){
+  if(!bars||bars.length<30) return null;
+  const C=bars.map(b=>b.close),H=bars.map(b=>b.high),L=bars.map(b=>b.low),V=bars.map(b=>b.volume);
+  const n=C.length,i=n-1;
+  const ma20=sma(C,20),ma60=sma(C,60);
+  const {K,D}=calcKD(H,L,C);
+  const rsiArr=calcRSI(C);
+
+  const price=C[i],prev=C[i-1]||price;
+  const chgPct=((price-prev)/prev)*100;
+  const vol=V[i],volEst=bars[i].volFrac?vol/bars[i].volFrac:vol;
+  const vol20=V.slice(Math.max(0,i-20),i).reduce((a,b)=>a+b,0)/Math.min(20,i);
+  const volR=vol20>0?volEst/vol20:1;
+  const meta=bars.meta||null;
+
+  const m20=ma20[i];
+  if(!m20) return null;
+  const bias20=(price-m20)/m20*100;
+
+  // 必須低於MA20且乖離夠大
+  if(bias20>=0||bias20>maxBias) return null;
+
+  const kv=K[i],dv=D[i],kp=K[i-1],dp=D[i-1];
+  const rsi=rsiArr[i];
+
+  // MA20下降趨勢
+  const ma20Vals=ma20.slice(Math.max(0,i-4),i+1).filter(v=>v!=null);
+  const ma20Declining=ma20Vals.length>=3&&
+    ma20Vals[ma20Vals.length-1]<ma20Vals[ma20Vals.length-2];
+
+  let score=0;
+  const sigs=[],warns=[];
+
+  // 1. KD < 20 金叉（最強訊號，+3）
+  if(kv!=null&&dv!=null&&kp!=null&&dp!=null&&kv<30&&kv>dv&&kp<=dp){
+    score+=3;sigs.push({t:'KD<20金叉',c:'to'});
+  } else if(kv!=null&&dv!=null&&kv<30&&kv>dv){
+    score+=1;sigs.push({t:'KD低位多',c:'tb'});
+  }
+
+  // 2. RSI 超賣
+  if(rsi!=null&&rsi<30){score+=2;sigs.push({t:'RSI<30',c:'ty'});}
+  else if(rsi!=null&&rsi<40){score+=1;sigs.push({t:'RSI低位',c:'ty'});}
+
+  // 3. 錘子線 or 看漲吞噬
+  const cb=bars[i],pb=bars[i>0?i-1:0];
+  const body=Math.abs(cb.close-cb.open);
+  const range=cb.high-cb.low||0.01;
+  const lowerWick=Math.min(cb.open,cb.close)-cb.low;
+  const upperWick=cb.high-Math.max(cb.open,cb.close);
+  const isHammer=lowerWick>body*2&&upperWick<body*0.5&&range>0;
+  const isBullEngulf=cb.close>cb.open&&pb.close<pb.open&&cb.close>pb.open&&cb.open<pb.close;
+  if(isBullEngulf){score+=2;sigs.push({t:'看漲吞噬',c:'to'});}
+  else if(isHammer){score+=2;sigs.push({t:'錘子線',c:'to'});}
+
+  // 4. 量 > 均量
+  if(volR>=1.2){score+=1;sigs.push({t:`量×${volR.toFixed(1)}`,c:'to'});}
+
+  // 5. 乖離標籤（資訊用）
+  sigs.push({t:`乖離${bias20.toFixed(1)}%`,c:'tb'});
+
+  // 警示
+  if(ma20Declining) warns.push('MA20↓趨勢中');
+  if(vol20>0&&volEst/vol20<0.5) warns.push('量能不足');
+  if(meta) warns.push(...meta.warnings);
+  const m60=ma60[i];
+  if(m60&&price<m60) warns.push('跌破季線');
+
+  // 目標價（反彈至MA20）
+  const target=m20;
+
+  if(score<2) return null;
+  return{code,name,price,chgPct,vol,volEst,volR,bias20,K:kv,D:dv,rsi,score,sigs,warns,target,ma20:m20,meta};
+}
+
+// ============================================================
+// 掃描選股主流程
+// ============================================================
+function stopScan(){shouldStop=true;}
+
+async function startScan(){
+  if(scanning) return;
+  scanning=true;shouldStop=false;
+  scanResults=[];currentPage=1;
+  const listType=document.getElementById('listType').value;
+  const customInput=document.getElementById('customTickers').value;
+  const minScore=parseFloat(document.getElementById('minScore').value);
+  const months=parseInt(document.getElementById('months').value);
+
+  document.getElementById('scanBtn').disabled=true;
+  document.getElementById('stopBtn').style.display='inline-block';
+  document.getElementById('progBox').style.display='block';
+  document.getElementById('mainBody').innerHTML=`<tr><td colspan="11"><div class="empty-state">掃描中...</div></td></tr>`;
+
+  let tickers=[],nameMap={};
+
+  if(listType==='holdings'){
+    tickers=portfolio.map(h=>h.code);
+    portfolio.forEach(h=>nameMap[h.code]=h.name);
+  } else if(listType==='watchlist'){
+    tickers=WATCHLIST;
+  } else if(listType==='twse_all'){
+    setProgress('progFill','progTxt',0,1,'載入全上市股票清單...');
+    const minVol=parseInt(document.getElementById('minVol').value)||1000;
+    const all=await fetchAllStocks(minVol);
+    if(!all.length){
+      alert('無法取得股票清單（TWSE 收盤後約18:00更新）');
+      endScan();return;
+    }
+    tickers=all.map(s=>s.code);
+    all.forEach(s=>nameMap[s.code]=s.name);
+    document.getElementById('sFiltered').textContent=tickers.length;
+  } else {
+    tickers=customInput.split(/[,\s、，]+/).map(t=>t.trim().toUpperCase()).filter(Boolean);
+    if(!tickers.length){alert('請輸入股票代碼');endScan();return;}
+  }
+
+  const total=tickers.length;
+  let done=0,passed=0;
+  setProgress('progFill','progTxt',0,total,'查詢股票名稱與即時報價...');
+  const names=await getNameMap(tickers.filter(c=>!nameMap[c]));
+  const rtMap=await prefetchRealtime(tickers);
+  const nameOf=c=>nameMap[c]||names.get(c)||(rtMap[c]&&rtMap[c].name)||c;
+
+  const BATCH=3;
+  for(let idx=0;idx<tickers.length;idx+=BATCH){
+    if(shouldStop) break;
+    const batch=tickers.slice(idx,idx+BATCH);
+    const datas=await Promise.all(batch.map(async code=>{
+      const bars=await fetchStockHistory(code,months,{rt:rtMap});
+      return analyze(code,nameOf(code),bars);
+    }));
+    for(const r of datas){
+      if(r&&r.score>=minScore){scanResults.push(r);passed++;}
+    }
+    done+=batch.length;
+    setProgress('progFill','progTxt',done,total,`已掃描 ${done}/${total}（符合：${passed}）`);
+    if(idx+BATCH<tickers.length) await sleep(500);
+  }
+
+  scanResults.sort((a,b)=>b.score-a.score);
+  currentPage=1;renderTable();
+  updateScanStats(done,scanResults,listType==='twse_all'?tickers.length:null);
+  document.getElementById('sTime').textContent=new Date().toLocaleTimeString('zh-TW');
+  endScan();
+}
+
+function endScan(){
+  scanning=false;
+  document.getElementById('scanBtn').disabled=false;
+  document.getElementById('stopBtn').style.display='none';
+  document.getElementById('progBox').style.display='none';
+}
+
+// ============================================================
+// 搶反彈掃描
+// ============================================================
+function stopBounceScan(){bShouldStop=true;}
+
+async function startBounceScan(){
+  if(bounceScanning) return;
+  bounceScanning=true;bShouldStop=false;
+  bounceResults=[];bouncePage=1;
+  const minVol=parseInt(document.getElementById('bMinVol').value)||1000;
+  const maxBias=parseFloat(document.getElementById('bMaxBias').value)||-8;
+  const months=parseInt(document.getElementById('bMonths').value)||6;
+
+  document.getElementById('bScanBtn').disabled=true;
+  document.getElementById('bStopBtn').style.display='inline-block';
+  document.getElementById('bProgBox').style.display='block';
+  document.getElementById('bounceTableWrap').style.display='none';
+
+  setProgress('bProgFill','bProgTxt',0,1,'載入股票清單...');
+  const all=await fetchAllStocks(minVol);
+  if(!all.length){
+    alert('無法取得股票清單（TWSE 收盤後約18:00更新）');
+    endBounceScan();return;
+  }
+  const tickers=all.map(s=>s.code);
+  const nameMap={};all.forEach(s=>nameMap[s.code]=s.name);
+  document.getElementById('bsTotal').textContent=tickers.length;
+
+  const total=tickers.length;let done=0,passed=0;
+  setProgress('bProgFill','bProgTxt',0,total,`篩出 ${total} 支，取得即時報價...`);
+  const rtMap=await prefetchRealtime(tickers);
+
+  const BATCH=3;
+  for(let idx=0;idx<tickers.length;idx+=BATCH){
+    if(bShouldStop) break;
+    const batch=tickers.slice(idx,idx+BATCH);
+    const datas=await Promise.all(batch.map(async code=>{
+      const bars=await fetchStockHistory(code,months,{rt:rtMap});
+      return analyzeBounce(code,nameMap[code]||code,bars,maxBias);
+    }));
+    for(const r of datas){if(r){bounceResults.push(r);passed++;}}
+    done+=batch.length;
+    setProgress('bProgFill','bProgTxt',done,total,`已掃描 ${done}/${total}（候選：${passed}）`);
+    document.getElementById('bsPass').textContent=passed;
+    document.getElementById('bsHigh').textContent=bounceResults.filter(r=>r.score>=6).length;
+    if(idx+BATCH<tickers.length) await sleep(500);
+  }
+
+  bounceResults.sort((a,b)=>b.score-a.score);
+  bouncePage=1;renderBounceTable();
+  document.getElementById('bsTime').textContent=new Date().toLocaleTimeString('zh-TW');
+  endBounceScan();
+}
+
+function endBounceScan(){
+  bounceScanning=false;
+  document.getElementById('bScanBtn').disabled=false;
+  document.getElementById('bStopBtn').style.display='none';
+  document.getElementById('bProgBox').style.display='none';
+}
+
+// ============================================================
+// 庫存管理
+// ============================================================
+let portSortKey=null,portSortAsc=true,autoPriceTried=false;
+function portVal(h,k){
+  const cost=h.cost*h.qty,mkt=h.curPrice!=null?h.curPrice*h.qty:null;
+  switch(k){
+    case 'code':return h.code;
+    case 'name':return h.name;
+    case 'qty':return h.qty;
+    case 'cost':return h.cost;
+    case 'cur':return h.curPrice;
+    case 'pnlPct':return mkt!=null?(mkt-cost)/cost:null;
+    case 'pnl':return mkt!=null?mkt-cost:null;
+    case 'mkt':return mkt;
+  }
+}
+function sortedPortIdx(){
+  const idx=portfolio.map((_,i)=>i);
+  if(!portSortKey) return idx;
+  idx.sort((a,b)=>{
+    const x=portVal(portfolio[a],portSortKey),y=portVal(portfolio[b],portSortKey);
+    if(x==null&&y==null) return 0;
+    if(x==null) return 1;
+    if(y==null) return -1;
+    const c=typeof x==='string'?x.localeCompare(y,'zh-TW'):x-y;
+    return portSortAsc?c:-c;
+  });
+  return idx;
+}
+function portSortBy(k){
+  if(portSortKey===k) portSortAsc=!portSortAsc;
+  else{portSortKey=k;portSortAsc=(k==='code'||k==='name');}
+  renderPortfolio();
+}
+
+// 取得庫存報價：官方收盤、即時報價、富果多方核對
+async function fetchPortfolioPrices(codes=portfolio.map(h=>h.code)){
+  return await market.quotes(codes)||{};
+}
+function priceCell(h){
+  if(h.curPrice==null) return '<span style="color:var(--text2)">查無報價</span>';
+  const today=tpeNow().date;
+  const when=h.priceIntraday?`盤中${(h.priceTime||'').slice(0,5)}`:(h.priceDate&&h.priceDate!==today?md(h.priceDate):'');
+  const tip=[`來源：${h.priceSource||'—'}${h.priceDate?' '+h.priceDate:''}${h.priceTime?' '+h.priceTime:''}`]
+    .concat((h.priceChecks||[]).map(c=>`${c.source}：${c.price}（${c.date||'?'}${c.time?' '+c.time:''}）`));
+  return `<span title="${esc(tip.join('\n'))}" style="cursor:help">${h.curPrice.toLocaleString()}${h.priceConflict?' <span style="color:var(--red)">⚠</span>':''}</span>`+
+    (when?`<div style="font-size:9px;color:var(--text2)">${esc(when)}</div>`:'');
+}
+
+function renderPortfolio(){
+  const body=document.getElementById('portBody');
+  if(!portfolio.length){
+    body.innerHTML=`<tr><td colspan="9"><div class="empty-state">尚無持股。點擊「新增持股」或「批次匯入」。</div></td></tr>`;
+    document.getElementById('portCount').textContent='';
+    renderPortStats([]);
+    return;
+  }
+  body.innerHTML=sortedPortIdx().map(idx=>{
+    const h=portfolio[idx];
+    const cur=h.curPrice;
+    const costTotal=h.cost*h.qty;
+    const curTotal=cur!=null?cur*h.qty:null;
+    const pnl=curTotal!=null?curTotal-costTotal:null;
+    const pnlPct=pnl!=null?(pnl/costTotal)*100:null;
+    const pc=pnl==null?'':pnl>0?'green':'red';
+    const ps=pnl!=null&&pnl>=0?'+':'';
+    return `<tr>
+      <td><strong style="color:var(--blue)">${esc(h.code)}</strong></td>
+      <td>${esc(h.name)}</td>
+      <td>${h.qty.toLocaleString()}</td>
+      <td>${h.cost.toLocaleString()}</td>
+      <td>${priceCell(h)}</td>
+      <td class="${pc}">${pnlPct!=null?ps+pnlPct.toFixed(1)+'%':'—'}</td>
+      <td class="${pc}">${pnl!=null?ps+Math.round(pnl).toLocaleString():'—'}</td>
+      <td>${curTotal!=null?Math.round(curTotal).toLocaleString():'—'}</td>
+      <td><div class="port-action">
+        <button class="btn btn-secondary" style="padding:4px 8px;font-size:11px" onclick="editHolding(${idx})">✏️</button>
+        <button class="btn btn-warn" style="padding:4px 8px;font-size:11px" onclick="removeHolding(${idx})">🗑</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+  const pd=portfolioUpdatedAt?new Date(portfolioUpdatedAt).toLocaleString('zh-TW'):'';
+  document.getElementById('portCount').textContent=`共 ${portfolio.length} 筆${pd?'｜庫存更新：'+pd:''}`;
+  renderPortStats(portfolio);
+}
+
+function renderPortStats(holdings){
+  const totalCost=holdings.reduce((a,h)=>a+h.cost*h.qty,0);
+  const totalMkt=holdings.reduce((a,h)=>h.curPrice!=null?a+h.curPrice*h.qty:a,0);
+  const pnl=totalMkt-totalCost;
+  const pnlPct=totalCost>0?(pnl/totalCost)*100:0;
+  const pnlC=pnl>=0?'green':'red';
+  const totalAsset=parseFloat(document.getElementById('totalAsset')?.value)||0;
+  const avail=parseFloat(document.getElementById('availableCash')?.value)||0;
+  document.getElementById('portStats').innerHTML=`
+    <div class="stat"><div class="lbl">持股數</div><div class="val blue">${holdings.length}</div></div>
+    <div class="stat"><div class="lbl">總成本</div><div class="val" style="font-size:16px">${totalCost>0?'$'+Math.round(totalCost).toLocaleString():'—'}</div></div>
+    <div class="stat"><div class="lbl">總市值</div><div class="val" style="font-size:16px">${totalMkt>0?'$'+Math.round(totalMkt).toLocaleString():'—'}</div></div>
+    <div class="stat"><div class="lbl">總損益</div><div class="val ${pnlC}" style="font-size:16px">${totalMkt>0?(pnl>=0?'+':'')+Math.round(pnl).toLocaleString()+' ('+pnlPct.toFixed(1)+'%)':'—'}</div></div>
+    ${avail>0?`<div class="stat"><div class="lbl">可用資金</div><div class="val green" style="font-size:16px">$${avail.toLocaleString()}</div></div>`:''}
+  `;
+}
+
+function addHolding(){
+  const code=document.getElementById('addCode').value.trim();
+  const name=document.getElementById('addName').value.trim()||code;
+  const qty=parseInt(document.getElementById('addQty').value);
+  const cost=parseFloat(document.getElementById('addCost').value);
+  const note=document.getElementById('addNote').value.trim();
+  if(!code||isNaN(qty)||qty<=0||isNaN(cost)||cost<=0){
+    alert('請填寫代號、股數和成本價');return;
+  }
+  const idx=portfolio.findIndex(h=>h.code===code);
+  if(idx>=0){portfolio[idx]={...portfolio[idx],name,qty,cost,note};}
+  else{portfolio.push({code,name,qty,cost,note,curPrice:null});}
+  savePortfolio();closeModal('addModal');renderPortfolio();
+}
+
+function editHolding(idx){
+  const h=portfolio[idx];
+  document.getElementById('addCode').value=h.code;
+  document.getElementById('addName').value=h.name;
+  document.getElementById('addQty').value=h.qty;
+  document.getElementById('addCost').value=h.cost;
+  document.getElementById('addNote').value=h.note||'';
+  openModal('addModal');
+}
+
+function removeHolding(idx){
+  if(!confirm(`確定刪除 ${portfolio[idx].code}？`)) return;
+  portfolio.splice(idx,1);savePortfolio();renderPortfolio();
+}
+
+function clearPortfolio(){
+  if(!confirm('確定清空所有庫存？')) return;
+  portfolio=[];savePortfolio();renderPortfolio();
+  document.getElementById('holdingsAnalysis').style.display='none';
+}
+
+// 一行 CSV 拆欄（支援 "引號" 欄位，例如「匯出 CSV」的檔案）
+function splitCsv(l){
+  const out=[];let cur='',q=false;
+  for(let i=0;i<l.length;i++){
+    const ch=l[i];
+    if(q){if(ch==='"'){if(l[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=ch;}
+    else if(ch==='"') q=true;
+    else if(ch===','){out.push(cur.trim());cur='';}
+    else cur+=ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+function importHoldings(){
+  const lines=document.getElementById('importText').value.split(/\r?\n/);
+  let added=0,updated=0;
+  // 預設欄位順序：代號,股數,成本價,名稱,備註；遇到標題列（含「代號」）就依標題對應，可直接匯入「匯出 CSV」的檔案
+  let col={code:0,qty:1,cost:2,name:3,note:4};
+  lines.forEach(raw=>{
+    const line=raw.replace(/^\uFEFF/,'').trim();
+    if(!line||line.startsWith('#')) return;
+    const parts=splitCsv(line);
+    if(parts.includes('代號')){
+      const f=n=>parts.indexOf(n);
+      col={code:f('代號'),qty:f('股數'),cost:f('成本價'),name:f('名稱'),note:f('備註')};
+      return;
+    }
+    if(parts.length<3||col.code<0||col.qty<0||col.cost<0) return;
+    const code=String(parts[col.code]||'').toUpperCase();
+    const qty=parseInt(String(parts[col.qty]).replace(/,/g,'')),cost=parseFloat(String(parts[col.cost]).replace(/,/g,''));
+    const name=(col.name>=0&&parts[col.name])||code,note=(col.note>=0&&parts[col.note])||'';
+    if(!code||isNaN(qty)||isNaN(cost)) return;
+    const idx=portfolio.findIndex(h=>h.code===code);
+    if(idx>=0){portfolio[idx]={...portfolio[idx],qty,cost,name,note};updated++;}
+    else{portfolio.push({code,name,qty,cost,note,curPrice:null});added++;}
+  });
+  savePortfolio();closeModal('importModal');renderPortfolio();
+  alert(`匯入完成：新增 ${added} 筆，更新 ${updated} 筆`);
+}
+
+function loadImportFile(e){
+  const file=e.target.files[0];if(!file) return;
+  const reader=new FileReader();
+  reader.onload=ev=>{document.getElementById('importText').value=ev.target.result;};
+  reader.readAsText(file,'UTF-8');
+  e.target.value='';
+}
+
+async function refreshPortfolioPrices(srcBtn){
+  if(!portfolio.length) return;
+  const btn=srcBtn||{};
+  btn.disabled=true;btn.textContent='更新中...';
+  try{
+    const map=await fetchPortfolioPrices();
+    portfolio.forEach(h=>{
+      const q=map[h.code];
+      if(q){
+        h.curPrice=q.price;
+        h.priceSource=q.source||'';
+        h.priceDate=q.date||null;h.priceTime=q.time||null;
+        h.priceIntraday=!!q.intraday;h.priceConflict=!!q.conflict;
+        h.priceChecks=q.checks||[];
+        if(!h.name||h.name===h.code) h.name=q.name||h.name;
+      }
+    });
+    savePortfolio();renderPortfolio();
+  }catch(e){alert('報價更新失敗：'+e.message);
+  }finally{btn.disabled=false;if(srcBtn)btn.textContent='🔄 更新報價';}
+}
+
+function exportPortfolioCSV(){
+  if(!portfolio.length){alert('無庫存資料');return;}
+  const rows=[['代號','名稱','股數','成本價','現價','損益%','損益金額','市值','備註']];
+  portfolio.forEach(h=>{
+    const cur=h.curPrice;
+    const costTotal=h.cost*h.qty;
+    const curTotal=cur!=null?cur*h.qty:null;
+    const pnl=curTotal!=null?curTotal-costTotal:null;
+    const pnlPct=pnl!=null?((pnl/costTotal)*100).toFixed(2):'';
+    rows.push([h.code,h.name,h.qty,h.cost,cur??'',pnlPct,
+      pnl!=null?Math.round(pnl):'',curTotal!=null?Math.round(curTotal):'',h.note||'']);
+  });
+  downloadCSV(rows,'portfolio.csv');
+}
+
+// 庫存技術分析
+async function analyzePortfolio(){
+  if(!portfolio.length){alert('庫存為空');return;}
+  const months=parseInt(document.getElementById('months').value)||3;
+  document.getElementById('holdingsAnalysis').style.display='block';
+  document.getElementById('holdingsBody').innerHTML='<div style="padding:20px;color:var(--text2)">分析中...</div>';
+  document.getElementById('portProgBox').style.display='block';
+
+  const datas=[];
+  const rtMap=await prefetchRealtime(portfolio.map(h=>h.code));
+  for(let i=0;i<portfolio.length;i+=3){
+    const batch=portfolio.slice(i,i+3);
+    const res=await Promise.all(batch.map(async h=>{
+      const bars=await fetchStockHistory(h.code,months,{rt:rtMap});
+      const r=analyze(h.code,h.name,bars);
+      if(!r) return null;
+      const curPrice=r.price;
+      const pnlPct=((curPrice-h.cost)/h.cost)*100;
+      const pnlAmt=(curPrice-h.cost)*h.qty;
+      return{...r,holding:h,pnlPct,pnlAmt,curPrice};
+    }));
+    datas.push(...res.filter(Boolean));
+    setProgress('portProgFill','portProgTxt',i+3,portfolio.length,`分析 ${Math.min(i+3,portfolio.length)}/${portfolio.length}`);
+    if(i+3<portfolio.length) await sleep(500);
+  }
+  document.getElementById('portProgBox').style.display='none';
+  datas.sort((a,b)=>a.pnlPct-b.pnlPct);
+
+  const totalCost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
+  const totalPnl=datas.reduce((a,r)=>a+r.pnlAmt,0);
+  const totalPnlPct=(totalPnl/totalCost)*100;
+  document.getElementById('holdingsSummary').innerHTML=
+    `總損益：<span class="${totalPnl>=0?'green':'red'}">${totalPnl>=0?'+':''}${Math.round(totalPnl).toLocaleString()} (${totalPnlPct.toFixed(1)}%)</span>`;
+
+  let html=`<div class="hp-row hdr"><span>股票</span><span>成本</span><span>現價</span><span>損益%</span><span>損益金額</span><span>技術分</span><span>建議</span></div>`;
+  for(const r of datas){
+    const pc=r.pnlPct>=0?'green':'red';
+    const ps=r.pnlPct>=0?'+':'';
+    let sug='',sc='tr';
+    if(r.score>=7){sug='✅ 多頭強，續抱';sc='tg';}
+    else if(r.score>=5&&r.pnlPct>0){sug='👀 獲利中，注意停利';sc='ty';}
+    else if(!r.isBull&&r.pnlPct<-10){sug='🔴 空頭+虧損，依規則出場';sc='tr';}
+    else if(r.pnlPct<-50){sug='⛔ 重大虧損，停損';sc='tr';}
+    else if(r.score<4){sug='⚠️ 技術弱，觀察';sc='tr';}
+    else{sug='👀 觀察中';sc='ty';}
+    html+=`<div class="hp-row">
+      <div><div style="font-weight:700;color:var(--blue)">${esc(r.name)}</div><div style="font-size:10px;color:var(--text2)">${esc(r.code)}${dataBadge(r.meta)}</div></div>
+      <div>${r.holding.cost.toLocaleString()}</div>
+      <div><b>${r.curPrice.toFixed(1)}</b></div>
+      <div class="${pc}">${ps}${r.pnlPct.toFixed(1)}%</div>
+      <div class="${pc}">${ps}${Math.round(r.pnlAmt).toLocaleString()}</div>
+      <div>${scoreBadge(r.score)}</div>
+      <div><span class="tag ${sc}">${sug}</span>${r.warns.slice(0,2).map(w=>`<span class="tag tr" style="margin-left:3px">${w}</span>`).join('')}</div>
+    </div>`;
+  }
+  document.getElementById('holdingsBody').innerHTML=html;
+}
+
+// ============================================================
+// 渲染表格（掃描選股）
+// ============================================================
+function renderTable(){
+  const start=(currentPage-1)*PAGE_SIZE,end=start+PAGE_SIZE;
+  const page=scanResults.slice(start,end);
+  const tbody=document.getElementById('mainBody');
+  if(!scanResults.length){
+    tbody.innerHTML=`<tr><td colspan="11"><div class="empty-state">沒有符合條件的股票</div></td></tr>`;
+    document.getElementById('paginationBox').style.display='none';return;
+  }
+  tbody.innerHTML=page.map(r=>{
+    const cc=r.chgPct>0?'pu':r.chgPct<0?'pd':'pf';
+    const cs=r.chgPct>=0?'+':'';
+    const maC=[r.price>r.m5,r.price>r.m10,r.price>r.m20,r.price>r.m60].map(b=>b?'var(--green)':'var(--red)');
+    const maDots=`<div class="ma-dots">${[5,10,20,60].map((m,idx)=>`<div class="mad" style="background:${maC[idx]}" title="MA${m}=${r['m'+m]?.toFixed(1)||'—'}"></div>`).join('')}</div>`;
+    const kdc=r.K>r.D&&r.K>50?'pu':r.K<r.D?'pd':'pf';
+    const macdC=r.dif>0&&r.dif>r.dea?'pu':'pd';
+    const biasC=Math.abs(r.bias20)>15?'pd':Math.abs(r.bias20)>8?'yellow':'';
+    return `<tr>
+      <td>${scoreBadge(r.score)}</td>
+      <td class="code-cell"><div class="nm">${esc(r.name)}</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
+      <td><b>${r.price.toFixed(1)}</b></td>
+      <td class="${cc}">${cs}${r.chgPct.toFixed(2)}%</td>
+      <td title="${r.meta&&r.meta.intraday&&r.meta.intraday.partial?`目前 ${Math.round(r.vol).toLocaleString()} 張，預估全日 ${Math.round(r.volEst).toLocaleString()} 張`:''}">${(r.vol/1000).toFixed(r.vol<1000?1:0)}K <span style="font-size:9px;color:${r.volR>=1.3?'var(--purple)':'var(--text2)'}">×${r.volR.toFixed(1)}${r.meta&&r.meta.intraday&&r.meta.intraday.partial?'估':''}</span></td>
+      <td>${maDots}</td>
+      <td class="${biasC}">${r.bias20.toFixed(1)}%</td>
+      <td class="${kdc}">${r.K?.toFixed(0)||'—'} / ${r.D?.toFixed(0)||'—'}</td>
+      <td class="${macdC}">${r.dif?.toFixed(2)||'—'}</td>
+      <td><div class="tags">${r.sigs.map(s=>`<span class="tag ${s.c}">${s.t}</span>`).join('')}</div></td>
+      <td><div class="tags">${r.warns.length?r.warns.map(w=>`<span class="tag tr">${w}</span>`).join(''):'<span style="color:var(--text2);font-size:10px">—</span>'}</div></td>
+    </tr>`;
+  }).join('');
+  renderPagination();
+  document.getElementById('tblInfo').textContent=`共 ${scanResults.length} 支，第 ${currentPage} / ${Math.ceil(scanResults.length/PAGE_SIZE)} 頁`;
+}
+
+function renderPagination(){
+  const total=Math.ceil(scanResults.length/PAGE_SIZE);
+  const box=document.getElementById('paginationBox');
+  if(total<=1){box.style.display='none';return;}
+  box.style.display='flex';
+  let html=`<span class="pg-info">第 ${currentPage} / ${total} 頁</span>`;
+  if(currentPage>1) html+=`<button class="pg-btn" onclick="goPage(${currentPage-1})">◀ 上一頁</button>`;
+  for(let p=Math.max(1,currentPage-2);p<=Math.min(total,currentPage+2);p++)
+    html+=`<button class="pg-btn ${p===currentPage?'active':''}" onclick="goPage(${p})">${p}</button>`;
+  if(currentPage<total) html+=`<button class="pg-btn" onclick="goPage(${currentPage+1})">下一頁 ▶</button>`;
+  box.innerHTML=html;
+}
+function goPage(p){currentPage=p;renderTable();window.scrollTo({top:0,behavior:'smooth'});}
+
+// ============================================================
+// 渲染表格（搶反彈）
+// ============================================================
+function renderBounceTable(){
+  const sorted=[...bounceResults].sort((a,b)=>{
+    const av=a[bounceSortKey]??0,bv=b[bounceSortKey]??0;
+    return bounceSortAsc?av-bv:bv-av;
+  });
+  const total=Math.ceil(sorted.length/PAGE_SIZE);
+  if(bouncePage>total) bouncePage=1;
+  const start=(bouncePage-1)*PAGE_SIZE,end=start+PAGE_SIZE;
+  const page=sorted.slice(start,end);
+
+  document.getElementById('bounceTableWrap').style.display='';
+  document.getElementById('bTblInfo').textContent=`共 ${sorted.length} 支候選`;
+  const tbody=document.getElementById('bounceBody');
+  tbody.innerHTML=page.map(r=>{
+    const cc=r.chgPct>0?'pu':r.chgPct<0?'pd':'pf';
+    const cs=r.chgPct>=0?'+':'';
+    const tgt=r.target?r.target.toFixed(1):'—';
+    const tgtPct=r.target&&r.price?((r.target-r.price)/r.price*100).toFixed(1):'';
+    return `<tr>
+      <td>${bounceBadge(r.score)}</td>
+      <td class="code-cell"><div class="nm">${esc(r.name)}</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
+      <td><b>${r.price.toFixed(1)}</b></td>
+      <td class="${cc}">${cs}${r.chgPct.toFixed(2)}%</td>
+      <td>${(r.vol/1000).toFixed(0)}K</td>
+      <td style="color:var(--orange)">${r.bias20.toFixed(1)}%</td>
+      <td>${r.K!=null?r.K.toFixed(0)+'/'+(r.D?.toFixed(0)||'—'):'—'}</td>
+      <td>${r.rsi!=null?r.rsi.toFixed(0):'—'}</td>
+      <td style="color:var(--green)">${tgt}${tgtPct?` <span style="font-size:10px">(+${tgtPct}%)</span>`:''}</td>
+      <td><div class="tags">${r.sigs.map(s=>`<span class="tag ${s.c}">${s.t}</span>`).join('')}</div></td>
+      <td><div class="tags">${r.warns.length?r.warns.map(w=>`<span class="tag tr">${w}</span>`).join(''):'<span style="color:var(--text2);font-size:10px">—</span>'}</div></td>
+    </tr>`;
+  }).join('');
+  renderBouncePagination(sorted.length);
+}
+
+function renderBouncePagination(totalItems){
+  const total=Math.ceil(totalItems/PAGE_SIZE);
+  const box=document.getElementById('bPaginationBox');
+  if(total<=1){box.style.display='none';return;}
+  box.style.display='flex';
+  let html=`<span class="pg-info">第 ${bouncePage} / ${total} 頁</span>`;
+  if(bouncePage>1) html+=`<button class="pg-btn" onclick="goBPage(${bouncePage-1})">◀ 上一頁</button>`;
+  for(let p=Math.max(1,bouncePage-2);p<=Math.min(total,bouncePage+2);p++)
+    html+=`<button class="pg-btn ${p===bouncePage?'active-orange':''}" onclick="goBPage(${p})">${p}</button>`;
+  if(bouncePage<total) html+=`<button class="pg-btn" onclick="goBPage(${bouncePage+1})">下一頁 ▶</button>`;
+  box.innerHTML=html;
+}
+function goBPage(p){bouncePage=p;renderBounceTable();window.scrollTo({top:0,behavior:'smooth'});}
+
+// ============================================================
+// 排序
+// ============================================================
+function sortBy(key){
+  if(sortKey===key) sortAsc=!sortAsc;
+  else{sortKey=key;sortAsc=(key==='code');}
+  const f={score:r=>r.score,code:r=>r.code,price:r=>r.price,change:r=>r.chgPct,vol:r=>r.vol,bias:r=>r.bias20,kd:r=>r.K||0,macd:r=>r.dif||0};
+  const fn=f[key]||f.score;
+  scanResults.sort((a,b)=>sortAsc?fn(a)-fn(b):fn(b)-fn(a));
+  currentPage=1;renderTable();
+}
+function bounceSortBy(key){
+  if(bounceSortKey===key) bounceSortAsc=!bounceSortAsc;
+  else{bounceSortKey=key;bounceSortAsc=false;}
+  bouncePage=1;renderBounceTable();
+}
+
+function onListChange(){
+  const v=document.getElementById('listType').value;
+  if(v==='holdings') document.getElementById('customTickers').value=portfolio.map(h=>h.code).join(',');
+  else if(v==='watchlist') document.getElementById('customTickers').value=WATCHLIST.join(',');
+  else if(v==='twse_all') document.getElementById('customTickers').value='（掃描全上市約900支）';
+}
+
+// ============================================================
+// 工具函式
+// ============================================================
+function scoreBadge(s){
+  const c=s>=7?'sc-h':s>=5?'sc-m':'sc-l';
+  return `<div class="sc ${c}">${s}</div>`;
+}
+function bounceBadge(s){
+  return `<div class="sc sc-o">${s}</div>`;
+}
+function updateScanStats(total,res,filtered){
+  if(filtered!=null) document.getElementById('sFiltered').textContent=filtered;
+  document.getElementById('sTotal').textContent=total;
+  document.getElementById('sPass').textContent=res.length;
+  document.getElementById('sHigh').textContent=res.filter(r=>r.score>=7).length;
+  document.getElementById('sWarn').textContent=res.filter(r=>r.warns.length>=2).length;
+}
+function setProgress(fillId,txtId,cur,tot,msg){
+  if(txtId) document.getElementById(txtId).textContent=msg;
+  if(fillId) document.getElementById(fillId).style.width=tot>0?`${Math.min((cur/tot)*100,100)}%`:'0%';
+}
+function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+
+function exportCSV(){
+  if(!scanResults.length){alert('無資料可匯出');return;}
+  const rows=[['評分','代號','名稱','收盤','漲跌%','成交量(張)','乖離MA20','K','D','MACD','訊號','警示']];
+  scanResults.forEach(r=>{
+    rows.push([r.score,r.code,r.name,r.price,r.chgPct.toFixed(2),(r.vol/1000).toFixed(0),
+      r.bias20.toFixed(1),r.K?.toFixed(0),r.D?.toFixed(0),r.dif?.toFixed(2),
+      r.sigs.map(s=>s.t).join('|'),r.warns.join('|')]);
+  });
+  downloadCSV(rows,'scan_result.csv');
+}
+function downloadCSV(rows,filename){
+  const bom='\uFEFF';
+  const content=bom+rows.map(r=>r.map(c=>`"${(c??'').toString().replace(/"/g,'""')}"`).join(',')).join('\n');
+  const a=document.createElement('a');
+  a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(content);
+  a.download=filename;a.click();
+}
+
+// 資金設定
+function updateMoneySummary(){
+  const total=parseFloat(document.getElementById('totalAsset').value)||0;
+  const budget=parseFloat(document.getElementById('stockBudget').value)||0;
+  const cash=parseFloat(document.getElementById('availableCash').value)||0;
+  const slPct=parseFloat(document.getElementById('stopLossPct').value)||5;
+  const maxLoss=parseFloat(document.getElementById('maxLossPerTrade').value)||0;
+  const holdingCost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
+  const suggestPerTrade=maxLoss>0?(maxLoss/(slPct/100)):0;
+  const usageRate=budget>0?(holdingCost/budget)*100:0;
+  const cashRate=budget>0?(cash/budget)*100:0;
+  const budgetVsTotal=total>0?(budget/total)*100:0;
+  const usageClass=usageRate>90?'danger':usageRate>70?'warn':'ok';
+  const budgetClass=budgetVsTotal>50?'danger':budgetVsTotal>40?'warn':'ok';
+  const fmt=n=>n>0?'$'+Math.round(n).toLocaleString():'—';
+  let html='';
+  if(total>0||budget>0||cash>0){
+    html+=`<div class="ms-card"><div class="ml">總資產</div><div class="mv blue">${fmt(total)}</div></div>`;
+    html+=`<div class="ms-card"><div class="ml">股市投入上限</div><div class="mv ${budgetClass}">${fmt(budget)}<span style="font-size:10px;margin-left:4px">${budgetVsTotal>0?'('+budgetVsTotal.toFixed(0)+'%)':''}</span></div>
+      <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(budgetVsTotal,100)}%;background:${budgetVsTotal>50?'var(--red)':budgetVsTotal>40?'var(--yellow)':'var(--green)'}"></div></div></div>`;
+    html+=`<div class="ms-card"><div class="ml">目前持股成本</div><div class="mv">${fmt(holdingCost)}</div>
+      <div style="font-size:10px;color:var(--text2);margin-top:3px">佔股市上限 ${budget>0?(holdingCost/budget*100).toFixed(0)+'%':'—'}</div></div>`;
+    html+=`<div class="ms-card"><div class="ml">帳戶可用資金</div><div class="mv ${cash<100000?'warn':'ok'}">${fmt(cash)}</div>
+      <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(cashRate,100)}%;background:var(--blue)"></div></div></div>`;
+    html+=`<div class="ms-card"><div class="ml">資金使用率</div><div class="mv ${usageClass}">${usageRate>0?usageRate.toFixed(1)+'%':'—'}</div>
+      <div style="font-size:10px;color:var(--text2);margin-top:3px">${usageRate>90?'⚠️ 接近滿倉':usageRate>70?'注意控管':usageRate>0?'✅ 健康':'—'}</div></div>`;
+    if(slPct>0) html+=`<div class="ms-card"><div class="ml">停損比例</div><div class="mv yellow">${slPct}%</div></div>`;
+    if(suggestPerTrade>0) html+=`<div class="ms-card"><div class="ml">建議單筆上限</div><div class="mv blue">${fmt(suggestPerTrade)}</div><div style="font-size:10px;color:var(--text2);margin-top:3px">依「最大虧損÷停損%」</div></div>`;
+  }
+  document.getElementById('moneySummary').innerHTML=html;
+  if(!loadingSettings) saveMoneySettings();
+}
+const MONEY_FIELDS=['totalAsset','stockBudget','availableCash','stopLossPct','maxLossPerTrade'];
+let loadingSettings=false,saveSettingsTimer=null;
+function saveMoneySettings(){
+  if(!currentUserInfo) return;
+  clearTimeout(saveSettingsTimer);
+  saveSettingsTimer=setTimeout(()=>{
+    const data={};
+    MONEY_FIELDS.forEach(id=>{data[id]=document.getElementById(id).value;});
+    if(MODE==='standalone'){SA.set('settings',data);return;}
+    api('/api/data/settings',{method:'PUT',body:{data}}).catch(e=>console.error('資金設定儲存失敗',e));
+  },600);
+}
+async function loadMoneySettings(){
+  const d=MODE==='standalone'?{data:SA.get('settings',{})}:await api('/api/data/settings');
+  const s=d.data||{};
+  loadingSettings=true;
+  MONEY_FIELDS.forEach(id=>{
+    const el=document.getElementById(id);
+    el.value=s[id]!=null&&s[id]!==''?s[id]:(id==='stopLossPct'?'5':'');
+  });
+  updateMoneySummary();
+  loadingSettings=false;
+}
+
+// ============================================================
+// 圖片上傳更新庫存（OCR，瀏覽器端 Tesseract.js）
+// ============================================================
+let ocrRows=[];       // {code,name,qty,cost,nums:[原始數字字串],img,edited,unknown}
+let ocrImgCount=0;
+let ocrBusy=false;
+let ocrStockIndex=null;  // 股票名稱/代號對照，從報價清單建立
+
+function resetOcr(){
+  ocrRows=[];ocrImgCount=0;
+  document.getElementById('ocrPreview').innerHTML='';
+  document.getElementById('ocrRaw').value='';
+  document.getElementById('ocrStatus').textContent='';
+  document.getElementById('ocrThumbs').innerHTML='';
+  document.getElementById('ocrCols').style.display='none';
+  document.getElementById('ocrApplyBtn').disabled=true;
+}
+function openImageModal(){
+  if(!ocrBusy) resetOcr();
+  openModal('imageModal');
+}
+// 開著視窗時可直接 Ctrl+V 貼上截圖
+document.addEventListener('paste',e=>{
+  if(!document.getElementById('imageModal').classList.contains('open')) return;
+  const files=[...(e.clipboardData?.items||[])].filter(it=>it.type.startsWith('image/')).map(it=>it.getAsFile()).filter(Boolean);
+  if(files.length){e.preventDefault();processOcrImages(files);}
+});
+
+function loadTesseract(){
+  return new Promise((resolve,reject)=>{
+    if(window.Tesseract) return resolve();
+    const s=document.createElement('script');
+    s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    s.onload=resolve;
+    s.onerror=()=>reject(new Error('無法載入 OCR 元件（需要連網）'));
+    document.head.appendChild(s);
+  });
+}
+
+function handleImageUpload(e){
+  const files=[...e.target.files];
+  e.target.value='';
+  if(files.length) processOcrImages(files);
+}
+
+// ---- 影像前處理：放大、轉灰階、深色模式反白、拉高對比 ----
+async function preprocessImage(file){
+  const bmp=await createImageBitmap(file);
+  const scale=bmp.width<1800?Math.min(3,1800/bmp.width):1;
+  const w=Math.round(bmp.width*scale),h=Math.round(bmp.height*scale);
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const ctx=cv.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(bmp,0,0,w,h);
+  bmp.close&&bmp.close();
+  const im=ctx.getImageData(0,0,w,h),d=im.data,n=w*h;
+  // 判斷亮底或暗底
+  let sum=0;
+  for(let i=0;i<d.length;i+=4) sum+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+  const dark=sum/n<128;
+  // 暗底取最亮色版、亮底取最暗色版，讓紅綠色的損益數字也清楚；暗底再反白成白底黑字
+  const g=new Uint8ClampedArray(n);
+  const hist=new Uint32Array(256);
+  for(let i=0,j=0;i<d.length;i+=4,j++){
+    let v=dark?Math.max(d[i],d[i+1],d[i+2]):Math.min(d[i],d[i+1],d[i+2]);
+    if(dark) v=255-v;
+    g[j]=v;hist[v]++;
+  }
+  // 以 1% / 99% 百分位拉伸對比
+  let lo=0,hi=255,acc=0;
+  for(let v=0;v<256;v++){acc+=hist[v];if(acc>n*0.01){lo=v;break;}}
+  acc=0;
+  for(let v=255;v>=0;v--){acc+=hist[v];if(acc>n*0.01){hi=v;break;}}
+  const span=Math.max(1,hi-lo);
+  for(let i=0,j=0;i<d.length;i+=4,j++){
+    const v=Math.max(0,Math.min(255,(g[j]-lo)*255/span));
+    d[i]=d[i+1]=d[i+2]=v;d[i+3]=255;
+  }
+  ctx.putImageData(im,0,0);
+  return cv;
+}
+
+// ---- 股票名稱 / 代號 / 現價對照（用報價清單；抓不到就只靠圖片裡的代號）----
+const normName=s=>String(s??'').normalize('NFKC').replace(/\s+/g,'').replace(/臺/g,'台').replace(/[－—–_]/g,'-').toUpperCase();
+async function getStockIndex(){
+  if(ocrStockIndex) return ocrStockIndex;
+  const codes=new Map(),names=[],prices=new Map();
+  try{
+    const d=await market.prices();
+    for(const [code,v] of Object.entries(d.prices||{})){
+      codes.set(code,v.name);
+      if(v.price>0) prices.set(code,v.price);
+      const nn=normName(v.name);
+      if(nn.length>=2) names.push({norm:nn,code,name:v.name});
+    }
+  }catch(e){console.warn('無法取得股票清單，改用代號比對',e);}
+  // 目前庫存的名稱也加進來（ETF、新股）
+  portfolio.forEach(h=>{
+    if(!h.code) return;
+    if(!codes.has(h.code)){codes.set(h.code,h.name);const nn=normName(h.name);if(nn.length>=2) names.push({norm:nn,code:h.code,name:h.name});}
+    if(!prices.has(h.code)&&h.curPrice>0) prices.set(h.code,h.curPrice);
+  });
+  names.sort((a,b)=>b.norm.length-a.norm.length);
+  ocrStockIndex={codes,names,prices,owned:new Set(portfolio.map(h=>h.code))};
+  return ocrStockIndex;
+}
+
+// ---- OCR 文字清理與數字擷取 ----
+// 修正常見誤讀：22:3 → 22.3；/ | 」 。 等雜訊當分隔
+function cleanOcrLine(raw){
+  return raw.normalize('NFKC').replace(/臺/g,'台')
+    .replace(/(\d)[:;](\d)/g,'$1.$2')
+    .replace(/[|\/\\」「。”“’‘()\[\]【】;!?~_]/g,' ')
+    .replace(/(19|20)\d{2}[\/-]\d{1,2}[\/-]\d{1,2}/g,' ')
+    .replace(/\d{1,2}:\d{2}:\d{2}/g,' ');
+}
+// 取出不帶正負號、不是百分比的數字（保留原字串，去掉千分位）
+function ocrNumbers(line){
+  return (line.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g)||[])
+    .filter(t=>!/^[-+]/.test(t)&&!t.endsWith('%'))
+    .map(t=>t.replace(/,/g,''))
+    .filter(t=>t!==''&&parseFloat(t)>0);
+}
+// 一個數字可能的正確值：原值；小數點其實是千分位（1.558→1558）；漏了小數點（1555→155.5）
+function numVariants(t){
+  const out=[{v:parseFloat(t),pen:0}];
+  if(t.includes('.')) out.push({v:parseFloat(t.replace('.','')),pen:1});
+  else if(t.length>=3) for(let k=1;k<=2;k++) out.push({v:parseFloat(t.slice(0,-k)+'.'+t.slice(-k)),pen:k});
+  return out.filter(x=>x.v>0);
+}
+const isInt=v=>Math.abs(v-Math.round(v))<1e-9;
+
+// 找「股數 × 現價 = 現值」：現值就在現價右邊。
+// 現值是精確相乘，容許誤差只給 0.05%，以免把「均價 × 股數 ≈ 持有成本」（含 0.1425% 手續費）誤認
+function findQtyPrice(nums){
+  const found=[];
+  for(let j=0;j<nums.length-2;j++){
+    for(let p=j+1;p<=Math.min(nums.length-2,j+3);p++){
+      const val=parseFloat(nums[p+1]);
+      if(!(val>=100)) continue;
+      for(const q of numVariants(nums[j])){
+        if(!isInt(q.v)||q.v<1) continue;
+        for(const pr of numVariants(nums[p])){
+          const err=Math.abs(q.v*pr.v-val)/val;
+          if(err>0.0005) continue;
+          found.push({qi:j,pi:p,qty:q.v,price:pr.v,score:q.pen+pr.pen+(p-j-1)*0.5+err*100});
+        }
+      }
+    }
+  }
+  return found.sort((a,b)=>a.score-b.score);
+}
+
+// 從標題列判斷成本價在股數的哪一邊（例如「成交均價 股數」→ 成本價在左邊一格）
+const OCR_COLS=/成交均價|成本均價|平均成本|買進均價|持有均價|均價|成本價|庫存股數|股數|持股|數量|持有成本|付出成本|成本|現價|市價|現值|市值|預估收入|損益|獲利率|報酬率/g;
+function headerCostOffset(text){
+  for(const line of text.split('\n')){
+    const n=line.normalize('NFKC').replace(/\s+/g,'');
+    const hits=[...n.matchAll(OCR_COLS)].map(m=>m[0]);
+    const qi=hits.findIndex(h=>/股數|持股|數量/.test(h));
+    const ci=hits.findIndex(h=>/均價|平均成本|成本價/.test(h));
+    if(hits.length>=3&&qi>=0&&ci>=0&&qi!==ci) return ci-qi;
+  }
+  return null;
+}
+// 成本價：原值合理就用原值，否則挑最接近現價的修正值
+function pickCost(t,price){
+  const vs=numVariants(t);
+  const r=vs[0].v/price;
+  if(r>=0.2&&r<=5) return vs[0].v;
+  return vs.reduce((a,b)=>Math.abs(Math.log(b.v/price))<Math.abs(Math.log(a.v/price))?b:a).v;
+}
+
+// ---- 解析一張圖的 OCR 文字 ----
+function parseHoldingsText(text,idx){
+  const known=idx.codes.size>0;
+  const offset=headerCostOffset(text);
+  const stripName=(line,nm)=>{
+    if(!nm) return line;
+    const pat=[...normName(nm)].map(ch=>ch.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s*');
+    return line.replace(new RegExp(pat,'gi'),' ');
+  };
+  // 1) 逐行分析：代號、名稱、資料（股數×現價=現值）
+  const L=text.split('\n').map(raw=>{
+    let line=cleanOcrLine(raw);
+    const info={code:null,name:null,data:null};
+    const re=/(?<![\d.,])(\d{4,5}[0-9A-Z]?)(?![\d.,%])/g;
+    let m,c=null;
+    while((m=re.exec(line))){ if(!known||idx.codes.has(m[1])){c=m[1];break;} }
+    const nl=normName(line.replace(c||'\u0000',' '));
+    const hit=idx.names.find(x=>nl.includes(x.norm));
+    if(hit) line=stripName(line,hit.name);
+    else if(c) line=stripName(line,idx.codes.get(c));
+    if(hit) info.name=hit;
+    let nums=ocrNumbers(line);
+    if(c){
+      const at=nums.indexOf(c);
+      if(at===0){info.code=c;nums=nums.slice(1);}          // 代號在最前面（代號行，或「代號 名稱 數字…」）
+      else if(nums.length<=2){info.code=c;nums=nums.filter(t=>t!==c);} // 只有零星雜訊數字的代號行
+      // 其他情況：這個 4 碼數字其實是股數或價格，不當代號
+    }
+    info.nums=nums;
+    for(const qp of findQtyPrice(nums)){
+      let off=offset;
+      if(off==null) off=qp.qi>0?-1:1;
+      let ci=qp.qi+off;
+      if(ci<0||ci>=nums.length||ci===qp.pi) ci=qp.qi+(off<0?1:-1);
+      if(ci>=0&&ci<nums.length&&ci!==qp.pi){
+        info.data={qi:qp.qi,ci,qty:qp.qty,price:qp.price,cost:pickCost(nums[ci],qp.price)};
+        break;
+      }
+    }
+    return info;
+  });
+  // 2) 每筆資料配對股票：同一行 → 往上找代號 → 往下找名稱 → 往上找名稱 → 用現價反推
+  const used=new Set();
+  const take=(i,kind)=>{const k=i+':'+kind;if(used.has(k)) return false;used.add(k);return true;};
+  const rows=[];
+  L.forEach((x,i)=>{
+    if(!x.data) return;
+    let code=null,name=null,how='';
+    const tryCode=j=>{if(L[j]&&L[j].code&&take(j,'c')){code=L[j].code;name=idx.codes.get(code)||code;how='代號';return true;}return false;};
+    const tryName=j=>{if(L[j]&&L[j].name&&take(j,'n')){code=L[j].name.code;name=L[j].name.name;how='名稱';return true;}return false;};
+    if(!tryCode(i)){
+      for(let j=i-1;j>=Math.max(0,i-2)&&!L[j].data;j--) if(tryCode(j)) break;
+    }
+    if(!code&&!tryName(i)){
+      for(let j=i+1;j<=Math.min(L.length-1,i+2)&&!L[j].data;j++){ if(L[j].code) break; if(tryName(j)) break; }
+      if(!code) for(let j=i-1;j>=Math.max(0,i-2)&&!L[j].data;j--) if(tryName(j)) break;
+    }
+    let candidates=[];
+    if(!code){
+      candidates=[...idx.prices].filter(([,p])=>Math.abs(p-x.data.price)<0.001).map(([c])=>c);
+      const owned=candidates.filter(c=>idx.owned.has(c));
+      const pick=owned.length===1?owned[0]:candidates.length===1?candidates[0]:null;
+      if(pick){code=pick;name=idx.codes.get(pick)||pick;how='現價比對';candidates=[];}
+    }
+    rows.push({code:code||'',name:name||'',qty:x.data.qty,cost:x.data.cost,price:x.data.price,
+      nums:x.nums,qi:x.data.qi,ci:x.data.ci,how,candidates:candidates.slice(0,12),img:idx.imgLabel,mode:'auto'});
+  });
+  if(rows.length) return rows;
+  return parseHoldingsLines(L,idx);
+}
+
+// 後備：圖片裡找不到「股數×現價=現值」時，改用逐行解析＋手動指定欄位
+function parseHoldingsLines(L,idx){
+  const rows=[];
+  let cur=null,follow=0;
+  L.forEach(x=>{
+    const code=x.code||(x.name&&x.name.code);
+    if(code){
+      cur={code,name:idx.codes.get(code)||(x.name&&x.name.name)||code,nums:[...x.nums],img:idx.imgLabel,mode:'cols',how:x.code?'代號':'名稱'};
+      rows.push(cur);follow=0;
+    }else if(cur&&follow<3&&x.nums.length){cur.nums.push(...x.nums);follow++;}
+  });
+  return rows;
+}
+
+// ---- 後備模式的欄位對應 ----
+function guessOcrCols(rows){
+  const tally=(arr)=>{const c={};arr.forEach(v=>{if(v!=null)c[v]=(c[v]||0)+1;});const k=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return k==null?null:+k;};
+  const q=[],c=[];
+  rows.forEach(r=>{
+    const qi=r.nums.findIndex(t=>!t.includes('.'));
+    const ci=r.nums.findIndex((t,i)=>t.includes('.')&&i!==qi);
+    q.push(qi>=0?qi:null);c.push(ci>=0?ci:null);
+  });
+  const qtyIdx=tally(q)??0;
+  let costIdx=tally(c);
+  if(costIdx==null||costIdx===qtyIdx) costIdx=qtyIdx===0?1:qtyIdx-1;
+  return {qtyIdx,costIdx};
+}
+function applyOcrCols(){
+  const qi=+document.getElementById('ocrQtyIdx').value,ci=+document.getElementById('ocrCostIdx').value;
+  ocrRows.forEach(r=>{
+    if(r.mode!=='cols'||r.edited) return;
+    r.qi=qi;r.ci=ci;
+    r.qty=r.nums[qi]!=null?parseFloat(r.nums[qi]):0;
+    r.cost=r.nums[ci]!=null?parseFloat(r.nums[ci]):0;
+  });
+}
+function onOcrColChange(){
+  localStorage.setItem('ocr_cols',JSON.stringify({qtyIdx:+document.getElementById('ocrQtyIdx').value,costIdx:+document.getElementById('ocrCostIdx').value}));
+  applyOcrCols();renderOcrPreview();
+}
+function setupOcrCols(){
+  const rows=ocrRows.filter(r=>r.mode==='cols'&&!r.edited);
+  document.getElementById('ocrCols').style.display=rows.length?'flex':'none';
+  if(!rows.length) return;
+  const maxN=Math.max(2,...rows.map(r=>r.nums.length));
+  let pref=null;
+  try{pref=JSON.parse(localStorage.getItem('ocr_cols')||'null');}catch{}
+  const g=pref||guessOcrCols(rows);
+  ['ocrQtyIdx','ocrCostIdx'].forEach((id,k)=>{
+    const want=k===0?g.qtyIdx:g.costIdx;
+    document.getElementById(id).innerHTML=Array.from({length:maxN},(_,i)=>`<option value="${i}" ${i===want?'selected':''}>第 ${i+1} 個</option>`).join('');
+  });
+  applyOcrCols();
+}
+
+// ---- 多張圖片依序辨識 ----
+async function processOcrImages(files){
+  if(ocrBusy){alert('上一批圖片還在辨識中，請稍候');return;}
+  ocrBusy=true;
+  const st=document.getElementById('ocrStatus');
+  const thumbs=document.getElementById('ocrThumbs');
+  const raw=document.getElementById('ocrRaw');
+  let worker=null;
+  try{
+    st.textContent='載入 OCR 元件...（首次需下載中文語言包）';
+    await loadTesseract();
+    ocrStockIndex=null;
+    const idx=await getStockIndex();
+    let curLabel='';
+    worker=await Tesseract.createWorker('chi_tra+eng',1,{
+      logger:m=>{if(m.status==='recognizing text') st.textContent=`${curLabel} 辨識中 ${Math.round(m.progress*100)}%`;}
+    });
+    await worker.setParameters({preserve_interword_spaces:'1'});
+    let added=0,dup=0;
+    for(const file of files){
+      ocrImgCount++;
+      curLabel=`圖${ocrImgCount}`;
+      const url=URL.createObjectURL(file);
+      thumbs.insertAdjacentHTML('beforeend',`<div style="text-align:center;font-size:11px;color:var(--text2)"><img src="${url}" style="height:90px;border:1px solid var(--border);border-radius:4px;display:block">${curLabel}</div>`);
+      st.textContent=`${curLabel} 前處理中...`;
+      const cv=await preprocessImage(file);
+      // 依序試「表格」「單欄」「自動」版面模式，取抓到最多筆的結果
+      let best=[],bestText='';
+      for(const psm of ['6','4','3']){
+        await worker.setParameters({tessedit_pageseg_mode:psm});
+        const {data}=await worker.recognize(cv);
+        const rows=parseHoldingsText(data.text,{...idx,imgLabel:curLabel});
+        const good=rows.filter(r=>r.mode==='auto').length;
+        const bestGood=best.filter(r=>r.mode==='auto').length;
+        if(good>bestGood||(good===bestGood&&rows.length>best.length)){best=rows;bestText=data.text;}
+        if(good>=3&&best.every(r=>r.code)) break;
+      }
+      raw.value+=`===== ${curLabel} =====\n${bestText}\n`;
+      // 合併：同一支股票在多張圖出現（截圖重疊）只保留第一次
+      for(const r of best){
+        if(r.code&&ocrRows.some(x=>x.code===r.code)){dup++;continue;}
+        ocrRows.push(r);added++;
+      }
+      setupOcrCols();renderOcrPreview();
+    }
+    const missing=ocrRows.filter(r=>!r.code).length;
+    st.textContent=`完成：共 ${ocrRows.length} 筆（本次新增 ${added} 筆${dup?`，略過重複 ${dup} 筆`:''}${missing?`，${missing} 筆需選擇代號`:''}）。請核對後再套用。`;
+  }catch(err){
+    st.textContent='失敗：'+err.message;
+  }finally{
+    if(worker) await worker.terminate().catch(()=>{});
+    ocrBusy=false;
+  }
+}
+
+function setOcrCode(i,code){
+  const r=ocrRows[i];
+  r.code=code.trim().toUpperCase();
+  r.name=(ocrStockIndex&&ocrStockIndex.codes.get(r.code))||r.name;
+  r.candidates=[];
+  renderOcrPreview();
+}
+
+function renderOcrPreview(){
+  const box=document.getElementById('ocrPreview');
+  document.getElementById('ocrApplyBtn').disabled=!ocrRows.length;
+  if(!ocrRows.length){box.innerHTML='';return;}
+  const inp='background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 6px;font-size:12px;width:100%';
+  const bad=r=>!(r.code&&r.qty>0&&r.cost>0);
+  const nm=c=>(ocrStockIndex&&ocrStockIndex.codes.get(c))||'';
+  box.innerHTML=`<table class="port-tbl"><thead><tr><th>圖</th><th>代號</th><th>名稱</th><th>數量</th><th>成本價</th><th>辨識到的數字</th><th></th></tr></thead><tbody>`+
+    ocrRows.map((r,i)=>{
+      const codeCell=(!r.code&&r.candidates&&r.candidates.length)
+        ?`<select style="${inp};width:150px" onchange="setOcrCode(${i},this.value)"><option value="">現價 ${r.price} 的股票…</option>${r.candidates.map(c=>`<option value="${esc(c)}">${esc(c)} ${esc(nm(c))}</option>`).join('')}</select>`
+        :`<input style="${inp};width:80px" value="${esc(r.code)}" placeholder="請填代號" onchange="setOcrCode(${i},this.value)">`;
+      return `<tr style="${bad(r)?'background:rgba(224,108,117,.10)':''}">
+      <td style="color:var(--text2)">${esc(r.img||'')}</td>
+      <td>${codeCell}${r.how==='現價比對'?'<div style="font-size:10px;color:var(--yellow)">由現價推得，請確認</div>':''}</td>
+      <td><input style="${inp};width:130px" value="${esc(r.name)}" onchange="ocrRows[${i}].name=this.value.trim()"></td>
+      <td><input type="number" style="${inp};width:100px" value="${r.qty||''}" onchange="ocrRows[${i}].qty=parseFloat(this.value);ocrRows[${i}].edited=true;renderOcrPreview()"></td>
+      <td><input type="number" step="0.01" style="${inp};width:90px" value="${r.cost||''}" onchange="ocrRows[${i}].cost=parseFloat(this.value);ocrRows[${i}].edited=true;renderOcrPreview()"></td>
+      <td style="font-size:11px;color:var(--text2);white-space:normal;max-width:260px">${(r.nums||[]).map((t,k)=>`<span style="${k===r.qi&&!r.edited?'color:var(--blue);font-weight:700':k===r.ci&&!r.edited?'color:var(--yellow);font-weight:700':''}">${esc(t)}</span>`).join(' · ')}</td>
+      <td><button class="btn btn-warn" style="padding:3px 8px;font-size:11px" onclick="ocrRows.splice(${i},1);renderOcrPreview()">✕</button></td>
+    </tr>`;}).join('')+`</tbody></table>
+    <div style="font-size:11px;color:var(--text2);margin-top:6px">「辨識到的數字」中<span style="color:var(--blue);font-weight:700">藍色</span>＝數量、<span style="color:var(--yellow);font-weight:700">黃色</span>＝成本價。紅底的列資料不完整，套用時會略過。</div>`;
+}
+
+function applyOcrHoldings(){
+  const unit=parseInt(document.getElementById('ocrUnit').value)||1;
+  const rows=ocrRows.filter(r=>r.code&&r.qty>0&&r.cost>0);
+  if(!rows.length){alert('沒有有效資料（代號、數量、成本價需完整）');return;}
+  if(!confirm(`將以這 ${rows.length} 筆覆蓋目前全部庫存（${portfolio.length} 筆），確定嗎？`)) return;
+  portfolio=rows.map(r=>({code:r.code,name:r.name||r.code,qty:Math.round(r.qty*unit),cost:r.cost,note:'',curPrice:null}));
+  savePortfolio();
+  closeModal('imageModal');
+  renderPortfolio();
+  refreshPortfolioPrices();
+}
+
+// ============================================================
+// 初始化
+// ============================================================
+// ============================================================
+// 登入 / 註冊 / 切換使用者
+// ============================================================
+let authMode='login';
+function showLogin(){
+  currentUserInfo=null;
+  document.getElementById('loginOverlay').classList.add('open');
+  document.getElementById('authUser').focus();
+}
+function setAuthMode(mode){
+  authMode=mode;
+  const reg=mode==='register',setup=mode==='setup';
+  const userEl=document.getElementById('authUser');
+  document.getElementById('authTitle').textContent=setup?`首次使用：設定管理者 ${adminUserName} 的密碼`:reg?'建立帳號':'登入';
+  document.getElementById('authSubmit').textContent=setup?'設定密碼並登入':reg?'建立帳號並登入':'登入';
+  document.getElementById('authPass2Row').style.display=(reg||setup)?'':'none';
+  document.getElementById('authRegNote').style.display=reg?'':'none';
+  userEl.readOnly=setup;
+  if(setup) userEl.value=adminUserName;
+  document.getElementById('authSwitch').innerHTML=setup?'':reg
+    ?'已有帳號？<a href="#" onclick="setAuthMode(\'login\');return false">登入</a>'
+    :(allowRegister?'還沒有帳號？<a href="#" onclick="setAuthMode(\'register\');return false">建立帳號</a>':'');
+  document.getElementById('authMsg').textContent='';
+}
+async function submitAuth(){
+  const username=document.getElementById('authUser').value.trim();
+  const password=document.getElementById('authPass').value;
+  const msg=document.getElementById('authMsg');
+  if(authMode!=='login'&&password!==document.getElementById('authPass2').value){msg.textContent='兩次輸入的密碼不一致';return;}
+  const urlFor={login:'/api/login',register:'/api/register',setup:'/api/setup'};
+  try{
+    const d=await api(urlFor[authMode],{method:'POST',body:{username,password},noAuthRedirect:true});
+    document.getElementById('authPass').value='';
+    document.getElementById('authPass2').value='';
+    await onLoggedIn(d.user);
+  }catch(e){msg.textContent=e.message;}
+}
+async function onLoggedIn(user){
+  currentUserInfo=user;
+  document.getElementById('loginOverlay').classList.remove('open');
+  document.getElementById('userName').textContent=user.username+(user.isAdmin?'（管理者）':'');
+  document.getElementById('tbtn-admin').style.display=user.isAdmin?'':'none';
+  document.getElementById('menuSources').style.display=user.isAdmin?'':'none';
+  // 清除上一位使用者留在畫面上的資料
+  scanResults=[];bounceResults=[];autoPriceTried=false;
+  document.getElementById('holdingsAnalysis').style.display='none';
+  renderTable();
+  await Promise.all([loadPortfolio(),loadMoneySettings()]);
+  renderPortfolio();
+  switchTab('portfolio');
+}
+async function logout(){
+  closeUserMenu();
+  try{await api('/api/logout',{method:'POST',body:{},noAuthRedirect:true});}catch{}
+  portfolio=[];portfolioUpdatedAt=null;
+  renderPortfolio();
+  document.getElementById('authUser').readOnly=false;
+  setAuthMode('login');
+  document.getElementById('authUser').value='';
+  showLogin();
+}
+function toggleUserMenu(){document.getElementById('userMenu').classList.toggle('open');}
+function closeUserMenu(){document.getElementById('userMenu').classList.remove('open');}
+document.addEventListener('click',e=>{if(!e.target.closest('.userbox')) closeUserMenu();});
+
+async function changeMyPassword(){
+  closeUserMenu();
+  const oldPassword=prompt('請輸入目前密碼');if(oldPassword==null) return;
+  const newPassword=prompt('請輸入新密碼（至少 6 字元）');if(newPassword==null) return;
+  if(prompt('再輸入一次新密碼')!==newPassword){alert('兩次輸入不一致');return;}
+  try{await api('/api/password',{method:'POST',body:{oldPassword,newPassword}});alert('密碼已更新，其他裝置的登入已登出');}
+  catch(e){alert(e.message);}
+}
+
+// ============================================================
+// 管理者
+// ============================================================
+let adminUsers=[];
+const fmtTime=t=>t?new Date(t).toLocaleString('zh-TW'):'—';
+async function loadAdminUsers(){
+  try{
+    const d=await api('/api/admin/users');
+    adminUsers=d.users;
+    document.getElementById('adminUserBody').innerHTML=adminUsers.map(u=>`<tr>
+      <td>${u.id}</td>
+      <td><strong style="color:var(--blue)">${esc(u.username)}</strong>${u.isAdmin?' <span class="tag ty">管理者</span>':''}${u.disabled?' <span class="tag tr">停用</span>':''}</td>
+      <td>${fmtTime(u.createdAt)}</td>
+      <td>${fmtTime(u.lastLogin)}</td>
+      <td>${u.holdingsCount}</td>
+      <td>${u.totalCost?'$'+Math.round(u.totalCost).toLocaleString():'—'}</td>
+      <td>${fmtTime(u.portfolioUpdated)}</td>
+      <td><div class="port-action">
+        <button class="btn btn-secondary" style="padding:4px 8px;font-size:11px" onclick="adminView(${u.id})">👁 查看</button>
+        <button class="btn btn-secondary" style="padding:4px 8px;font-size:11px" onclick="adminResetPw(${u.id})">🔑 重設密碼</button>
+        ${u.isAdmin?'':`<button class="btn btn-secondary" style="padding:4px 8px;font-size:11px" onclick="adminDisable(${u.id},${!u.disabled})">${u.disabled?'✅ 啟用':'⛔ 停用'}</button>
+        <button class="btn btn-warn" style="padding:4px 8px;font-size:11px" onclick="adminDelete(${u.id})">🗑</button>`}
+      </div></td>
+    </tr>`).join('');
+  }catch(e){alert(e.message);}
+}
+async function adminView(id){
+  try{
+    const d=await api(`/api/admin/users/${id}/data`);
+    const list=Array.isArray(d.portfolio.data)?d.portfolio.data:[];
+    const s=d.settings.data||{};
+    const prices=list.length?await fetchPortfolioPrices(list.map(h=>h.code)).catch(()=>({})):{};
+    let tc=0,tm=0;
+    const rows=list.map(h=>{
+      const p=prices[h.code]?.price??null;
+      const cost=h.cost*h.qty,mkt=p!=null?p*h.qty:null;
+      tc+=cost;if(mkt!=null)tm+=mkt;
+      const pnl=mkt!=null?mkt-cost:null;
+      const c=pnl==null?'':pnl>=0?'green':'red';
+      return `<tr><td>${esc(h.code)}</td><td>${esc(h.name)}</td><td>${Number(h.qty).toLocaleString()}</td><td>${h.cost}</td>
+        <td>${p??'—'}</td><td class="${c}">${pnl!=null?(pnl>=0?'+':'')+(pnl/cost*100).toFixed(1)+'%':'—'}</td>
+        <td class="${c}">${pnl!=null?(pnl>=0?'+':'')+Math.round(pnl).toLocaleString():'—'}</td><td>${mkt!=null?Math.round(mkt).toLocaleString():'—'}</td></tr>`;
+    }).join('');
+    const money=MONEY_FIELDS.map(k=>({totalAsset:'總資產',stockBudget:'股市上限',availableCash:'可用資金',stopLossPct:'停損%',maxLossPerTrade:'單筆最大虧損'}[k]+'：'+(s[k]?esc(s[k]):'—'))).join('　');
+    document.getElementById('adminDetail').innerHTML=`
+      <div class="tbl-head"><h2>👤 ${esc(d.user.username)} 的庫存</h2>
+        <span style="font-size:12px;color:var(--text2)">庫存更新：${fmtTime(d.portfolio.updatedAt)}｜總成本 $${Math.round(tc).toLocaleString()}｜總市值 ${tm?'$'+Math.round(tm).toLocaleString():'—'}</span></div>
+      <div style="padding:10px 16px;font-size:12px;color:var(--text2);border-bottom:1px solid var(--border)">資金設定　${money}</div>
+      <div style="overflow-x:auto"><table class="port-tbl"><thead><tr><th>代碼</th><th>名稱</th><th>持股(股)</th><th>成本價</th><th>現價</th><th>損益%</th><th>損益金額</th><th>市值</th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="8"><div class="empty-state">此使用者沒有庫存</div></td></tr>'}</tbody></table></div>`;
+    document.getElementById('adminDetail').style.display='';
+  }catch(e){alert(e.message);}
+}
+async function adminResetPw(id){
+  const u=adminUsers.find(x=>x.id===id);
+  const pw=prompt(`為 ${u.username} 設定新密碼（至少 6 字元）`);
+  if(!pw) return;
+  try{await api(`/api/admin/users/${id}/password`,{method:'POST',body:{newPassword:pw}});alert('已重設，該使用者需用新密碼重新登入');}
+  catch(e){alert(e.message);}
+}
+async function adminDisable(id,disabled){
+  try{await api(`/api/admin/users/${id}/disable`,{method:'POST',body:{disabled}});loadAdminUsers();}
+  catch(e){alert(e.message);}
+}
+async function adminDelete(id){
+  const u=adminUsers.find(x=>x.id===id);
+  if(prompt(`刪除後 ${u.username} 的帳號與庫存無法復原。\n請輸入帳號名稱確認：`)!==u.username) return;
+  try{await api(`/api/admin/users/${id}`,{method:'DELETE'});document.getElementById('adminDetail').style.display='none';loadAdminUsers();}
+  catch(e){alert(e.message);}
+}
+
+// ============================================================
+// 資料來源設定（伺服器版：管理者設定、金鑰存在伺服器；單機版：存在這個瀏覽器）
+// ============================================================
+async function openSourcesModal(){
+  closeUserMenu();
+  document.getElementById('srcFugle').value='';
+  document.getElementById('srcFinmind').value='';
+  document.getElementById('srcMsg').textContent='';
+  document.querySelectorAll('#sourcesModal .srv-only').forEach(e=>e.style.display=MODE==='server'?'':'none');
+  document.querySelectorAll('#sourcesModal .sa-only').forEach(e=>e.style.display=MODE==='standalone'?'':'none');
+  document.getElementById('srcWhere').textContent=MODE==='server'
+    ?'金鑰存在伺服器，只有管理者能設定，其他使用者共用，但看不到金鑰。'
+    :'金鑰只存在這個瀏覽器（這支手機），不會上傳到別處。';
+  await showSourceStatus();
+  openModal('sourcesModal');
+}
+async function showSourceStatus(){
+  const st=document.getElementById('srcStatus');
+  const chip=(name,s)=>`<span class="tag ${s.set?'tg':'tr'}" style="margin-right:6px">${name}：${s.set?'已設定 '+esc(s.tail||''):'未設定'}${s.fromEnv?'（環境變數）':''}</span>`;
+  try{
+    let s;
+    if(MODE==='server') s=await api('/api/admin/sources');
+    else{const t=v=>v?'…'+v.slice(-4):'';s={fugle:{set:!!saFugleKey(),tail:t(saFugleKey())},finmind:{set:!!saFinmindToken(),tail:t(saFinmindToken())}};}
+    st.innerHTML=chip('富果',s.fugle)+chip('FinMind',s.finmind);
+  }catch(e){st.textContent='無法讀取：'+e.message;}
+}
+async function testFugleDirect(){
+  try{const d=await saFugle('/intraday/ticker/2330');return d&&d.symbol?'ok':'回應異常';}catch(e){return e.message;}
+}
+async function saveSources(body){
+  const msg=document.getElementById('srcMsg');
+  if(!body){
+    body={};
+    const f=document.getElementById('srcFugle').value.trim(),m=document.getElementById('srcFinmind').value.trim();
+    if(f) body.fugleKey=f;
+    if(m) body.finmindToken=m;
+  }
+  msg.style.color='var(--text2)';msg.textContent='儲存中...';
+  try{
+    let fugleTest=null;
+    if(MODE==='server'){fugleTest=(await api('/api/admin/sources',{method:'PUT',body})).fugleTest;}
+    else{
+      if('fugleKey' in body) SA.set('fugle_key',body.fugleKey);
+      if('finmindToken' in body) SA.set('finmind_token',body.finmindToken);
+      saPricesCache=null;
+      if(saFugleKey()) fugleTest=await testFugleDirect();
+    }
+    document.getElementById('srcFugle').value='';document.getElementById('srcFinmind').value='';
+    await showSourceStatus();
+    if(fugleTest==null){msg.style.color='var(--green)';msg.textContent='已儲存';}
+    else if(fugleTest==='ok'){msg.style.color='var(--green)';msg.textContent='已儲存，富果金鑰測試成功';}
+    else{msg.style.color='var(--red)';msg.textContent='已儲存，但富果測試失敗：'+fugleTest;}
+  }catch(e){msg.style.color='var(--red)';msg.textContent='儲存失敗：'+e.message;}
+}
+function clearSource(which){
+  if(!confirm('確定清除這個金鑰？')) return;
+  saveSources(which==='fugle'?{fugleKey:''}:{finmindToken:''});
+}
+
+// ============================================================
+// 啟動：判斷是伺服器版還是單機版（手機網頁）
+// ============================================================
+// 安裝到手機（PWA）：只在 https 或本機網址有效
+if('serviceWorker' in navigator&&(location.protocol==='https:'||['localhost','127.0.0.1'].includes(location.hostname))){
+  window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('service worker',e)));
+}
+let allowRegister=true,adminUserName='Josh',needsSetup=false;
+async function detectMode(){
+  if(location.protocol==='file:') return {mode:'standalone'};
+  try{
+    const r=await fetch('/api/config',{cache:'no-store'});
+    if(!r.ok) return {mode:'standalone'};
+    const c=await r.json();
+    if(typeof c.needsSetup!=='boolean') return {mode:'standalone'};
+    return {mode:'server',config:c};
+  }catch{return {mode:'standalone'};}
+}
+async function startStandalone(){
+  MODE='standalone';market=saMarket;
+  currentUserInfo={username:'本機',isAdmin:false,local:true};
+  document.getElementById('loginOverlay').classList.remove('open');
+  document.getElementById('userName').textContent='📱 單機版';
+  document.getElementById('menuLogout').style.display='none';
+  document.getElementById('menuPassword').style.display='none';
+  document.getElementById('menuSources').style.display='';
+  document.getElementById('tbtn-admin').style.display='none';
+  document.querySelectorAll('#listType option[value="twse_all"]').forEach(o=>o.textContent='全上市股票（約1000支，手機較慢）');
+  await loadPortfolio();
+  await loadMoneySettings();
+  renderPortfolio();
+  switchTab('portfolio');
+  if(!saFugleKey()&&!SA.get('src_hint_shown',false)){
+    SA.set('src_hint_shown',true);
+    setTimeout(()=>{if(confirm('單機版建議設定富果免費金鑰：可取得上櫃股、盤中即時報價、還原股價。\n要現在設定嗎？（之後可從左上角選單設定）')) openSourcesModal();},400);
+  }
+}
+document.addEventListener('DOMContentLoaded',async()=>{
+  const dm=await detectMode();
+  if(dm.mode==='standalone'){await startStandalone();return;}
+  market=serverMarket;
+  try{
+    const c=dm.config||await api('/api/config',{noAuthRedirect:true});
+    allowRegister=c.allowRegister;adminUserName=c.adminUser||'Josh';needsSetup=c.needsSetup;
+  }catch{
+    setAuthMode('login');
+    document.getElementById('authMsg').textContent='連不到掃描器程式，請確認「啟動台股掃描器」視窗還開著';
+    showLogin();return;
+  }
+  setAuthMode(needsSetup?'setup':'login');
+  try{
+    const d=await api('/api/me',{noAuthRedirect:true});
+    await onLoggedIn(d.user);
+  }catch{showLogin();}
+});
+</script>
+</body>
+</html>
