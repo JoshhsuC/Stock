@@ -1680,6 +1680,14 @@ function analyze(code,name,bars){
   if(wash) good.push('底部洗盤上攻');
   if(rev) good.push(rev.kdLow?`${rev.type}·KD低檔轉折`:rev.type);
   if(sv&&red&&(C[i]>H[i-1]||(m5&&C[i]>m5))) good.push('止跌量後突破');
+  // album8 進場位置4：多頭拉回（不破前低與月線）後，收盤突破MA5或前日高點的攻擊紅K
+  if(i>=15&&m20&&m5&&ma20Up&&red&&chgPct>=2&&(C[i]>H[i-1]||(C[i-1]<=c.ma5[i-1]&&price>m5))){
+    let hi=-Infinity,lo=Infinity,okMA=true;
+    for(let j=i-10;j<i;j++){hi=Math.max(hi,H[j]);lo=Math.min(lo,L[j]);if(c.ma20[j]!=null&&C[j]<c.ma20[j]) okMA=false;}
+    let prevLow=Infinity;for(let j=i-25;j<i-10;j++) if(j>=0) prevLow=Math.min(prevLow,L[j]);
+    const pulled=(hi-lo)/hi>=0.03&&C[i-1]<hi*0.98;     // 近 10 日確實有拉回 ≥3%
+    if(pulled&&okMA&&lo>=prevLow&&(tr.state==='多頭'||tr.hl)) good.push('拉回後再上漲');
+  }
   // album8：均線長期糾結後爆量長紅發散（飆股特徵6）
   if(i>=12&&m5&&m10&&m20&&red&&chgPct>=3&&volR>=2&&price>Math.max(m5,m10,m20)){
     let tight=0;
