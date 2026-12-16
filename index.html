@@ -1098,7 +1098,7 @@ function renderMarketBanner(m){
   if(!box) return;
   if(!m){box.innerHTML='<span style="color:var(--text2)">大盤資料不足，無法判斷趨勢</span>';return;}
   const col={'多頭':'var(--red)','盤整轉多':'var(--yellow)','盤整':'var(--text2)','空頭':'var(--green)'}[m.state];   // 台股慣例：漲紅跌綠
-  const advice={'多頭':'順勢操作','盤整轉多':'留意帶量突破，可小量試單','盤整':'⚠️ 大盤非多頭，降低做多比例','空頭':'⚠️ 大盤空頭，降低做多比例；逆勢搶反彈須嚴守停損'}[m.state];
+  const advice={'多頭':'順勢操作，股票資金 6～8 成','盤整轉多':'留意帶量突破，可小量試單，資金約 4～6 成','盤整':'⚠️ 大盤非多頭，資金降至 4 成','空頭':'⚠️ 大盤空頭，資金降至 3 成（續跌 2 成或空手）；逆勢搶反彈須嚴守停損'}[m.state];
   const ds=(m.date instanceof Date?m.date:new Date(m.date)).toISOString().slice(5,10).replace('-','/');
   box.innerHTML=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
     <span style="font-weight:700;color:var(--text2)">📊 大盤趨勢</span>
@@ -1488,7 +1488,7 @@ function starTwoYang(c){                                   // 一星二陽
 
 // ---- 高檔避險與多轉空 ----
 // 賣出訊號只用在「庫存診斷」（exitDiagnosis）；掃描選股只借用其中的高檔出貨量類，用來「避開不買」
-const AVOID_BUY=['高檔出貨量','價平量增','高檔大量長黑反轉','高檔長黑吞噬','高檔爆量長上影線'];
+const AVOID_BUY=['高檔出貨量','價平量增','高檔大量長黑反轉','高檔長黑吞噬','高檔爆量長上影線','高檔連爆量連三黑'];
 function dangers(c,tr,div){
   const {i,C,O,H,L,ma10,ma20}=c,out=[];
   if(i<3) return out;
@@ -1509,6 +1509,31 @@ function dangers(c,tr,div){
     else if(yHeavy&&C[i]<L[i-1]) out.push('高檔出貨量');
     else if(high&&c.volR>=2&&Math.abs(c.chg)<=0.7) out.push('價平量增');
   }
+  // album8：高檔連 2 日爆量、之後回檔連 3 黑 → 主力出貨，嚴禁進場
+  if(i>=8){
+    let b5=0;for(let k=i-9;k<i-4;k++) b5+=c.V[k];b5/=5;
+    const heavy2=b5>0&&c.V[i-4]>=2*b5&&c.V[i-3]>=2*b5;
+    const black3=C[i]<O[i]&&C[i-1]<O[i-1]&&C[i-2]<O[i-2];
+    if(heavy2&&black3&&(ma20[i-4]!=null&&pct(C[i-4],ma20[i-4])>=8||posOf(c,C[i-4])>=0.8)) out.push('高檔連爆量連三黑');
+  }
+  // album8：缺口封閉轉空（近 10 日向上缺口被黑K完全填補）
+  if(C[i]<O[i]){
+    for(let g=Math.max(1,i-10);g<i-1;g++){
+      if(L[g]>H[g-1]*1.002&&C[i]<H[g-1]&&C[i-1]>=H[g-1]){out.push('缺口封閉轉空');break;}
+    }
+  }
+  // album8：高檔假突破真拉回（前一天突破 20 日高點，今天長黑收破該前高）
+  if(i>=22&&longBlack){
+    let pk=-Infinity;for(let k=i-21;k<i-1;k++) pk=Math.max(pk,H[k]);
+    if(C[i-1]>pk&&C[i]<pk) out.push('高檔假突破真拉回');
+  }
+  // album8：季線下彎壓力（反彈到下彎 MA60 附近收長黑）
+  if(c.ma60[i]!=null&&c.ma60[i-5]!=null&&c.ma60[i]<c.ma60[i-5]&&longBlack&&H[i]>=c.ma60[i]*0.99&&O[i]<=c.ma60[i]*1.03&&C[i]<c.ma60[i]) out.push('季線下彎壓力');
+  // album8：向下跳空跌破盤整區
+  if(O[i]<L[i-1]*0.998&&H[i]<L[i-1]&&C[i]<O[i]){
+    const cs=consolidation({...c,i:i-1});
+    if(cs&&C[i]<cs.lo) out.push('向下跳空突破缺口');
+  }
   if(div.top.length) out.push('頂背離');
   if(div.pvTop) out.push('價量頂背離');
   if(ma10[i]!=null&&ma20[i]!=null&&ma10[i]<ma20[i]){
@@ -1528,6 +1553,8 @@ function exitFlags(c,tr){
     brokeMA5:crossedDown(c.ma5,c),brokeMA20:crossedDown(c.ma20,c),
     belowPrevLow:i>0&&C[i]<L[i-1],
     lowerHigh:tr.lh&&tr.hi.length>0&&C[i]<c.H[tr.hi[tr.hi.length-1]],
+    blackHalf:i>0&&C[i]<c.O[i]&&C[i-1]>c.O[i-1]&&C[i]<(C[i-1]+c.O[i-1])/2,   // 黑K跌破前紅K實體1/2
+    ma60Down:c.ma60[i]!=null&&c.ma60[i-5]!=null&&c.ma60[i]<c.ma60[i-5],
     surge3:i>=3&&C[i]>C[i-1]&&C[i-1]>C[i-2]&&C[i-2]>C[i-3]&&C[i]/C[i-3]-1>=0.08,
   };
 }
@@ -1653,6 +1680,12 @@ function analyze(code,name,bars){
   if(wash) good.push('底部洗盤上攻');
   if(rev) good.push(rev.kdLow?`${rev.type}·KD低檔轉折`:rev.type);
   if(sv&&red&&(C[i]>H[i-1]||(m5&&C[i]>m5))) good.push('止跌量後突破');
+  // album8：均線長期糾結後爆量長紅發散（飆股特徵6）
+  if(i>=12&&m5&&m10&&m20&&red&&chgPct>=3&&volR>=2&&price>Math.max(m5,m10,m20)){
+    let tight=0;
+    for(let j=i-8;j<i;j++){const a=[c.ma5[j],c.ma10[j],c.ma20[j]];if(a.some(v=>v==null)) continue;if((Math.max(...a)-Math.min(...a))/Math.min(...a)<=0.03) tight++;}
+    if(tight>=6) good.push('均線糾結帶量突破');
+  }
   if(three) good.push('揚升三法');
   if(sty) good.push('一星二陽');
   if(i>=3&&C[i]>C[i-1]&&C[i-1]>C[i-2]&&C[i]>O[i]&&C[i-1]>O[i-1]&&C[i-2]>O[i-2]) good.push('三紅兵');
@@ -1663,6 +1696,20 @@ function analyze(code,name,bars){
   // 其他賣出訊號（頂背離、破線、死亡交叉…）不在掃描裡顯示，只用於「庫存診斷」
   let penalty=0;
   if(bad.some(t=>AVOID_BUY.includes(t))){penalty+=2;warns.push('避開：高檔出貨量');}
+  // album8 進場守則：不符合時只提醒（不扣分）
+  {
+    const rg=H[i]-L[i],up=H[i]-Math.max(C[i],O[i]);
+    if(red&&rg>0&&up>0.5*rg) warns.push('紅K上影線>1/2，暫不買');
+    if(m5&&price>m5&&kv!=null&&kp!=null&&kv<kp) warns.push('突破MA5但KD向下，等K值轉折');
+    if(i>=5&&pct(C[i],C[i-5])>10) warns.push('短線累積漲幅>10%，不宜追加');
+    for(let j=Math.max(0,i-30);j<i;j++){
+      const r2=H[j]-L[j];
+      if(c.v20>0&&c.V[j]>=2*c.v20&&r2>0&&(H[j]-Math.max(C[j],O[j]))>=0.5*r2&&H[j]>price){
+        const gap=(H[j]/price-1)*100;
+        if(gap<5){warns.push(`距高檔爆量上影線僅${gap.toFixed(1)}%，等突破再買`);break;}
+      }
+    }
+  }
   if(meta) warns.push(...meta.warnings);
 
   const total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
@@ -1686,6 +1733,10 @@ function exitDiagnosis(r,cost,stopPct){
   if(ef.brokeMA5) reduce.push('收盤跌破MA5（短線減碼）');
   if(ef.brokeMA20) reduce.push('收盤跌破MA20（中長線出場）');
   r.bad.forEach(t=>reduce.push(t==='頂背離'?`頂背離(${r.div.top.join('/')})`:t));
+  if(ef.blackHalf) reduce.push('黑K跌破前紅K實體1/2（減碼1/2）');
+  if(ef.ma60Down&&ef.brokeMA5) reduce.push('季線向下且跌破MA5，多單先出場');
+  if(pnlPct>=20&&r.bad.some(t=>t==='高檔長黑吞噬'||t==='高檔大量長黑反轉')) reduce.push('獲利≥20%遇高檔爆量長黑跌破前低：全數停利');
+  if(pnlPct>=10&&ef.brokeMA20&&!ef.brokeMA5) reduce.push('獲利≥10%跌破MA20：停利離場');
   if(ef.lowerHigh&&!r.bad.includes('頭頭低')) reduce.push('頭頭低，反彈未過前高');
   if(r.bias20>15) reduce.push(`正乖離 ${r.bias20.toFixed(0)}% 過熱`);
   if(pnlPct>=10){
