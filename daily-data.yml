@@ -1,0 +1,41 @@
+# 每個交易日收盤後自動抓全市場行情，存到 data/days/，手機版與電腦版共用
+name: 每日行情
+
+on:
+  schedule:
+    # GitHub 用 UTC 時間：07:10 = 台灣 15:10、09:40 = 台灣 17:40（補抓）
+    - cron: '10 7 * * 1-5'
+    - cron: '40 9 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      months:
+        description: '補抓幾個月（第一次請填 6）'
+        required: false
+        default: '1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-data
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 抓取行情
+        run: node tools/fetch-days.js "${{ github.event.inputs.months || '1' }}"
+      - name: 存回 repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/days
+          if git diff --cached --quiet; then echo "沒有新資料"; exit 0; fi
+          git commit -m "每日行情 $(TZ=Asia/Taipei date +%F)"
+          git push
