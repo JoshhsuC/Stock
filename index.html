@@ -141,6 +141,8 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
 /* Modal */
 .modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:200;align-items:center;justify-content:center}
 .modal-bg.open{display:flex}
+.chart-link{cursor:pointer}
+.chart-link:hover .nm,.chart-link:hover strong{text-decoration:underline}
 .modal{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:22px 24px;width:500px;max-width:95vw;max-height:85vh;overflow-y:auto}
 .modal h3{font-size:15px;font-weight:700;margin-bottom:14px;color:var(--blue)}
 .modal h3.orange{color:var(--orange)}
@@ -560,6 +562,27 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
 </div>
 </div>
 
+<!-- ===== MODAL: K 線圖 ===== -->
+<div class="modal-bg" id="chartModal" onclick="if(event.target===this) closeChart()">
+  <div class="modal" style="width:960px;max-height:94vh;padding:14px 16px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h3 id="chartTitle" style="margin:0">K 線圖</h3>
+      <div id="chartRange" style="display:flex;gap:4px">
+        <button class="pg-btn" data-n="40">2個月</button><button class="pg-btn active" data-n="60">3個月</button><button class="pg-btn" data-n="999">全部</button>
+      </div>
+      <span style="flex:1"></span>
+      <button class="btn btn-secondary" style="padding:4px 12px" onclick="closeChart()">✕ 關閉</button>
+    </div>
+    <div id="chartInfo" style="font-size:12px;min-height:34px;line-height:1.5;color:var(--text2)"></div>
+    <div id="chartWrap" style="position:relative;width:100%;touch-action:none"><canvas id="chartCanvas" style="width:100%;height:440px;display:block"></canvas></div>
+    <div style="font-size:11px;color:var(--text2);margin:4px 0 6px">
+      <span style="color:#f0c040">━ MA5</span>　<span style="color:#5b9bd5">━ MA10</span>　<span style="color:#c678dd">━ MA20</span>　<span style="color:#56b6c2">━ MA60</span>
+      　<span style="color:#e5c07b">┅ 進場</span>　<span style="color:#e06c75">┅ 停損</span>　<span style="color:#98c379">┅ 成本</span>　｜紅K漲、綠K跌；滑鼠移過或手指拖曳看每日數值
+    </div>
+    <div id="chartTags" style="font-size:12px"></div>
+  </div>
+</div>
+
 <!-- ===== MODAL: 新增持股 ===== -->
 <div class="modal-bg" id="addModal">
   <div class="modal">
@@ -782,6 +805,149 @@ function switchTab(tab){
 // ============================================================
 function openModal(id){document.getElementById(id).classList.add('open');}
 function closeModal(id){document.getElementById(id).classList.remove('open');}
+
+// ============================================================
+// K 線圖（點掃描、搶反彈、庫存的股票代碼開啟）
+// ============================================================
+const chartState={bars:null,view:60,hover:null,code:'',extra:{}};
+let portDiagResults=[];
+document.addEventListener('click',e=>{
+  const el=e.target.closest&&e.target.closest('[data-chart]');
+  if(el&&!e.target.closest('button')) openChart(el.dataset.chart,el.dataset.src||'');
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('chartModal').classList.contains('open')) closeChart();});
+function closeChart(){closeModal('chartModal');chartState.bars=null;}
+async function openChart(code,src){
+  const find=list=>(list||[]).find(x=>x&&x.code===code);
+  const r=src==='bounce'?find(typeof bounceResults!=='undefined'&&bounceResults):src==='scan'?find(typeof scanResults!=='undefined'&&scanResults)
+    :(src==='diag'||src==='portfolio')?find(portDiagResults):null;
+  const isHolding=src==='diag'||src==='portfolio';
+  const h=portfolio.find(x=>x.code===code);
+  const name=(r&&r.name)||(h&&h.name)||code;
+  chartState.code=code;chartState.hover=null;chartState.bars=null;
+  // 庫存股畫成本線；掃描／搶反彈畫建議進場與停損
+  chartState.extra=isHolding?{cost:h&&h.cost}:{entry:r&&r.entry,stop:r&&r.stop,cost:h&&h.cost};
+  document.getElementById('chartTitle').textContent=`${name}（${code}）`;
+  document.getElementById('chartInfo').textContent='載入 K 線中...';
+  const tags=[];
+  if(r){
+    if(r.score!=null) tags.push(`<b>評分 ${r.score}</b>`);
+    if(r.sigs&&r.sigs.length) tags.push(`<div class="tags" style="margin-top:4px">${r.sigs.map(s=>`<span class="tag ${s.c}">${esc(s.t)}</span>`).join('')}</div>`);
+    if(r.warns&&r.warns.length) tags.push(`<div class="tags" style="margin-top:4px">${r.warns.map(w=>`<span class="tag tr">${esc(w)}</span>`).join('')}</div>`);
+  }
+  if(h) tags.push(`<div style="margin-top:4px">持股 ${Number(h.qty).toLocaleString()} 股，成本 ${h.cost}</div>`);
+  if(r&&r.dg){
+    const lv={stop:'🚨 強制停損',reduce:'⚠️ 減碼／停利',hold:'✅ 安全續抱'}[r.dg.level];
+    tags.push(`<div style="margin-top:4px"><b>${lv}</b>${r.dg.reasons.length?'：'+esc(r.dg.reasons.join('；')):''}</div>`);
+    if(r.dg.note.length) tags.push(`<div style="color:var(--text2)">${esc(r.dg.note.join('，'))}</div>`);
+  }
+  document.getElementById('chartTags').innerHTML=tags.join('');
+  openModal('chartModal');
+  drawKChart();
+  try{
+    const bars=await fetchStockHistory(code,6,{});
+    if(chartState.code!==code) return;                 // 載入期間已切換別檔
+    if(!bars||!bars.length){document.getElementById('chartInfo').textContent='查不到 K 線資料';return;}
+    chartState.bars=chartSeries(bars);
+    drawKChart();
+  }catch(e){document.getElementById('chartInfo').textContent='載入失敗：'+e.message;}
+}
+function chartSeries(bars){
+  const C=bars.map(b=>b.close),H=bars.map(b=>b.high),L=bars.map(b=>b.low);
+  const kd=calcKD(H,L,C);
+  return {bars,ma5:sma(C,5),ma10:sma(C,10),ma20:sma(C,20),ma60:sma(C,60),K:kd.K,D:kd.D,meta:bars.meta};
+}
+document.getElementById('chartRange')?.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-n]');if(!b) return;
+  chartState.view=+b.dataset.n;chartState.hover=null;
+  document.querySelectorAll('#chartRange button').forEach(x=>x.classList.toggle('active',x===b));
+  drawKChart();
+});
+(function(){
+  const wrap=document.getElementById('chartWrap');if(!wrap) return;
+  const move=x=>{
+    const s=chartState;if(!s.bars||!s.layout) return;
+    const rect=wrap.getBoundingClientRect(),lx=x-rect.left,{left,step,from,to}=s.layout;
+    const k=Math.floor((lx-left)/step);
+    s.hover=k>=0&&from+k<to?from+k:null;drawKChart();
+  };
+  wrap.addEventListener('mousemove',e=>move(e.clientX));
+  wrap.addEventListener('mouseleave',()=>{chartState.hover=null;drawKChart();});
+  wrap.addEventListener('touchstart',e=>move(e.touches[0].clientX),{passive:true});
+  wrap.addEventListener('touchmove',e=>move(e.touches[0].clientX),{passive:true});
+  window.addEventListener('resize',()=>{if(chartState.bars) drawKChart();});
+})();
+function drawKChart(){
+  const cv=document.getElementById('chartCanvas');if(!cv) return;
+  const s=chartState,dpr=window.devicePixelRatio||1;
+  const W=cv.clientWidth||900,Hh=cv.clientHeight||440;
+  cv.width=W*dpr;cv.height=Hh*dpr;
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,Hh);
+  if(!s.bars) return;
+  const B=s.bars.bars,n=B.length,to=n,from=Math.max(0,n-s.view),cnt=to-from;
+  const left=6,right=58,plotW=W-left-right,step=plotW/cnt,bw=Math.max(1,Math.min(12,step*0.7));
+  const pTop=8,pH=Hh*0.6,vTop=pTop+pH+14,vH=Hh*0.15,kTop=vTop+vH+14,kH=Hh-kTop-14;
+  s.layout={left,step,from,to};
+  const ex=s.extra;
+  let hi=-Infinity,lo=Infinity,vmax=0;
+  for(let j=from;j<to;j++){
+    hi=Math.max(hi,B[j].high);lo=Math.min(lo,B[j].low);vmax=Math.max(vmax,B[j].volume||0);
+    for(const m of [s.bars.ma5,s.bars.ma10,s.bars.ma20,s.bars.ma60]) if(m[j]!=null){hi=Math.max(hi,m[j]);lo=Math.min(lo,m[j]);}
+  }
+  for(const v of [ex.entry,ex.stop,ex.cost]) if(v>0&&v<hi*1.25&&v>lo*0.75){hi=Math.max(hi,v);lo=Math.min(lo,v);}
+  const pad=(hi-lo)*0.05||1;hi+=pad;lo-=pad;
+  const y=v=>pTop+(hi-v)/(hi-lo)*pH,xc=j=>left+(j-from+0.5)*step;
+  const UP='#e06c75',DN='#4caf82',GRID='#3d454c',TXT='#8c9bab';
+  g.font='11px sans-serif';g.lineWidth=1;
+  // 格線與價格刻度
+  g.strokeStyle=GRID;g.fillStyle=TXT;g.textAlign='left';
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,yy=y(v);g.beginPath();g.moveTo(left,yy);g.lineTo(W-right,yy);g.stroke();g.fillText(v.toFixed(v<50?2:1),W-right+4,yy+4);}
+  // 日期刻度（每月第一個交易日）
+  g.textAlign='center';
+  for(let j=from+1;j<to;j++){
+    const d=new Date(B[j].date),p=new Date(B[j-1].date);
+    if(d.getUTCMonth()!==p.getUTCMonth()){g.strokeStyle=GRID;g.beginPath();g.moveTo(xc(j),pTop);g.lineTo(xc(j),Hh-12);g.stroke();g.fillText(`${d.getUTCMonth()+1}月`,xc(j),Hh-2);}
+  }
+  // K 棒
+  for(let j=from;j<to;j++){
+    const b=B[j],up=b.close>=b.open,col=up?UP:DN,x=xc(j);
+    g.strokeStyle=col;g.fillStyle=col;
+    g.beginPath();g.moveTo(x,y(b.high));g.lineTo(x,y(b.low));g.stroke();
+    const t=y(Math.max(b.open,b.close)),bh=Math.max(1,Math.abs(y(b.open)-y(b.close)));
+    g.fillRect(x-bw/2,t,bw,bh);
+  }
+  // 均線
+  const line=(arr,col,top,yf)=>{g.strokeStyle=col;g.lineWidth=1.3;g.beginPath();let st=false;
+    for(let j=from;j<to;j++){if(arr[j]==null){st=false;continue;}const yy=yf(arr[j]);if(!st){g.moveTo(xc(j),yy);st=true;}else g.lineTo(xc(j),yy);}g.stroke();g.lineWidth=1;};
+  line(s.bars.ma5,'#f0c040',0,y);line(s.bars.ma10,'#5b9bd5',0,y);line(s.bars.ma20,'#c678dd',0,y);line(s.bars.ma60,'#56b6c2',0,y);
+  // 進場／停損／成本線
+  const hline=(v,col,label)=>{if(!(v>0)||v>hi||v<lo) return;g.setLineDash([4,4]);g.strokeStyle=col;g.beginPath();g.moveTo(left,y(v));g.lineTo(W-right,y(v));g.stroke();g.setLineDash([]);
+    g.fillStyle=col;g.textAlign='left';g.fillText(`${label} ${v.toFixed(v<50?2:1)}`,left+2,y(v)-3);};
+  hline(ex.entry,'#e5c07b','進場');hline(ex.stop,'#e06c75','停損');hline(ex.cost,'#98c379','成本');
+  // 成交量
+  g.fillStyle=TXT;g.textAlign='left';g.fillText('量',left+2,vTop+10);
+  for(let j=from;j<to;j++){
+    const b=B[j],v=(b.volume||0)/(b.volFrac||1),hh=vmax>0?Math.min(vH,v/vmax*vH):0;
+    g.fillStyle=b.close>=b.open?'rgba(224,108,117,.7)':'rgba(76,175,130,.7)';
+    g.fillRect(xc(j)-bw/2,vTop+vH-hh,bw,hh);
+  }
+  // KD
+  const ky=v=>kTop+(100-v)/100*kH;
+  g.strokeStyle=GRID;[20,50,80].forEach(v=>{g.beginPath();g.moveTo(left,ky(v));g.lineTo(W-right,ky(v));g.stroke();g.fillStyle=TXT;g.fillText(String(v),W-right+4,ky(v)+4);});
+  g.fillStyle=TXT;g.fillText('KD',left+2,kTop+10);
+  line(s.bars.K,'#f0c040',0,ky);line(s.bars.D,'#5b9bd5',0,ky);
+  // 十字線與資訊
+  const j=s.hover!=null?s.hover:to-1,b=B[j],prev=B[j-1];
+  if(s.hover!=null){g.strokeStyle='rgba(205,214,223,.5)';g.beginPath();g.moveTo(xc(j),pTop);g.lineTo(xc(j),Hh-12);g.stroke();}
+  const f=v=>v==null?'—':v.toFixed(v<50?2:1),chg=prev?(b.close/prev.close-1)*100:0;
+  const d=new Date(b.date).toISOString().slice(0,10);
+  const vEst=(b.volume||0)/(b.volFrac||1);
+  document.getElementById('chartInfo').innerHTML=
+    `<b style="color:var(--text)">${d}</b>　開 ${f(b.open)}　高 ${f(b.high)}　低 ${f(b.low)}　收 <b style="color:${chg>=0?UP:DN}">${f(b.close)}（${chg>=0?'+':''}${chg.toFixed(2)}%）</b>　量 ${Math.round(b.volume||0).toLocaleString()} 張${b.volFrac&&b.volFrac<1?`（估全日 ${Math.round(vEst).toLocaleString()}）`:''}<br>`+
+    `<span style="color:#f0c040">MA5 ${f(s.bars.ma5[j])}</span>　<span style="color:#5b9bd5">MA10 ${f(s.bars.ma10[j])}</span>　<span style="color:#c678dd">MA20 ${f(s.bars.ma20[j])}</span>　<span style="color:#56b6c2">MA60 ${f(s.bars.ma60[j])}</span>　K ${s.bars.K[j]!=null?s.bars.K[j].toFixed(0):'—'} / D ${s.bars.D[j]!=null?s.bars.D[j].toFixed(0):'—'}`+
+    (s.bars.meta&&s.bars.meta.source?`　<span style="font-size:10px">來源 ${esc(s.bars.meta.source)}${s.bars.meta.adjusted?'（'+esc(s.bars.meta.adjusted)+'）':''}</span>`:'');
+}
+// K 線圖結束
 document.querySelectorAll('.modal-bg').forEach(m=>{
   m.addEventListener('click',e=>{if(e.target===m) m.classList.remove('open');});
 });
@@ -2307,8 +2473,8 @@ function renderPortfolio(){
     const pc=pnl==null?'':pnl>0?'green':'red';
     const ps=pnl!=null&&pnl>=0?'+':'';
     return `<tr>
-      <td><strong style="color:var(--blue)">${esc(h.code)}</strong></td>
-      <td>${esc(h.name)}</td>
+      <td class="chart-link" data-chart="${esc(h.code)}" data-src="portfolio" title="點擊看 K 線圖"><strong style="color:var(--blue)">${esc(h.code)}</strong> 📈</td>
+      <td class="chart-link" data-chart="${esc(h.code)}" data-src="portfolio">${esc(h.name)}</td>
       <td>${h.qty.toLocaleString()}</td>
       <td>${h.cost.toLocaleString()}</td>
       <td>${priceCell(h)}</td>
@@ -2492,6 +2658,7 @@ async function analyzePortfolio(){
   document.getElementById('portProgBox').style.display='none';
   const order={stop:0,reduce:1,hold:2};
   datas.sort((a,b)=>order[a.dg.level]-order[b.dg.level]||a.pnlPct-b.pnlPct);
+  portDiagResults=datas;
 
   const totalCost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
   const totalPnl=datas.reduce((a,r)=>a+r.pnlAmt,0);
@@ -2509,7 +2676,7 @@ async function analyzePortfolio(){
     const detail=[...dg.reasons.slice(0,4).map(esc),dg.note.length?esc(dg.note.join('，')):'',
       dg.help.length?`<span style="color:var(--blue)">止跌／轉強訊號：${esc(dg.help.join('、'))}</span>`:''].filter(Boolean).join('<br>');
     html+=`<div class="hp-row">
-      <div><div style="font-weight:700;color:var(--blue)">${esc(r.name)}</div><div style="font-size:10px;color:var(--text2)">${esc(r.code)}${dataBadge(r.meta)}</div></div>
+      <div class="chart-link" data-chart="${esc(r.code)}" data-src="diag" title="點擊看 K 線圖"><div class="nm" style="font-weight:700;color:var(--blue)">${esc(r.name)} 📈</div><div style="font-size:10px;color:var(--text2)">${esc(r.code)}${dataBadge(r.meta)}</div></div>
       <div>${r.holding.cost.toLocaleString()}</div>
       <div><b>${r.curPrice.toFixed(1)}</b></div>
       <div class="${pc}">${ps}${r.pnlPct.toFixed(1)}%</div>
@@ -2544,7 +2711,7 @@ function renderTable(){
       r.gran.map(g=>`<span class="tag tb" title="${esc(g.label)}">買${g.n}</span>`).join('')||'<span style="color:var(--text2);font-size:10px">—</span>';
     return `<tr>
       <td>${scoreBadge(r.score)}</td>
-      <td class="code-cell"><div class="nm">${esc(r.name)}</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
+      <td class="code-cell chart-link" data-chart="${esc(r.code)}" data-src="scan" title="點擊看 K 線圖"><div class="nm">${esc(r.name)} 📈</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
       <td><div class="tags" style="max-width:130px">${periodCell}</div></td>
       <td><b>${r.price.toFixed(1)}</b></td>
       <td class="${cc}">${cs}${r.chgPct.toFixed(2)}%</td>
@@ -2599,7 +2766,7 @@ function renderBounceTable(){
     const tgtPct=r.target&&r.price?((r.target-r.price)/r.price*100).toFixed(1):'';
     return `<tr>
       <td>${bounceBadge(r.score)}</td>
-      <td class="code-cell"><div class="nm">${esc(r.name)}</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
+      <td class="code-cell chart-link" data-chart="${esc(r.code)}" data-src="bounce" title="點擊看 K 線圖"><div class="nm">${esc(r.name)} 📈</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
       <td><b>${r.price.toFixed(1)}</b></td>
       <td class="${cc}">${cs}${r.chgPct.toFixed(2)}%</td>
       <td>${(r.vol/1000).toFixed(0)}K</td>
