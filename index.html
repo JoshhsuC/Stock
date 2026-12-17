@@ -845,7 +845,7 @@ async function openChart(code,src){
   openModal('chartModal');
   drawKChart();
   try{
-    const bars=await fetchStockHistory(code,6,{});
+    const bars=await fetchStockHistory(code,6,{useDays:true});   // 掃描時已載入全市場行情就直接用
     if(chartState.code!==code) return;                 // 載入期間已切換別檔
     if(!bars||!bars.length){document.getElementById('chartInfo').textContent='查不到 K 線資料';return;}
     chartState.bars=chartSeries(bars);
@@ -1030,18 +1030,20 @@ const monthDB=(()=>{
   let p=null;
   const open=()=>p||(p=new Promise((res,rej)=>{
     try{
-      const r=indexedDB.open('stock-cache',1);
-      r.onupgradeneeded=()=>r.result.createObjectStore('months');
+      const r=indexedDB.open('stock-cache',2);
+      r.onupgradeneeded=()=>{const d=r.result;for(const s of ['months','days']) if(!d.objectStoreNames.contains(s)) d.createObjectStore(s);};
       r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
     }catch(e){rej(e);}
   }));
-  const run=(mode,fn)=>open().then(db=>new Promise((res,rej)=>{
-    const t=db.transaction('months',mode),req=fn(t.objectStore('months'));
+  const run=(mode,fn,store='months')=>open().then(db=>new Promise((res,rej)=>{
+    const t=db.transaction(store,mode),req=fn(t.objectStore(store));
     t.oncomplete=()=>res(req&&req.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);
   }));
   const api={
     get:k=>run('readonly',s=>s.get(k)).catch(()=>undefined),
     set:(k,v)=>run('readwrite',s=>s.put(v,k)).catch(()=>{}),
+    dayGet:k=>run('readonly',s=>s.get(k),'days').catch(()=>undefined),
+    daySet:(k,v)=>run('readwrite',s=>s.put(v,k),'days').catch(()=>{}),
     // 刪掉 14 個月前的資料
     prune(){
       const d=new Date();d.setMonth(d.getMonth()-14);
@@ -1049,6 +1051,9 @@ const monthDB=(()=>{
       open().then(db=>{
         const s=db.transaction('months','readwrite').objectStore('months'),c=s.openCursor();
         c.onsuccess=()=>{const cur=c.result;if(!cur) return;if(String(cur.key).split(':')[1]<lim) cur.delete();cur.continue();};
+        const limD=d.toISOString().slice(0,10);
+        const c2=db.transaction('days','readwrite').objectStore('days').openCursor();
+        c2.onsuccess=()=>{const cur=c2.result;if(!cur) return;if(String(cur.key)<limD) cur.delete();cur.continue();};
       }).catch(()=>{});
     },
   };
@@ -1145,6 +1150,17 @@ const saMarket={
     }
     return {bars:[],source:null};
   },
+  // 證交所單日全市場行情（允許瀏覽器直連）；已過去的日子存 IndexedDB
+  async day(date){
+    const past=date<tpeNow().date;
+    if(past){const hit=await monthDB.dayGet(date);if(hit) return hit;}
+    // 證交所約每 5 秒 3 次就會暫時封鎖，全市場行情間隔 2 秒
+    const d=await directJson(`https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${date.replace(/-/g,'')}&type=ALLBUT0999&response=json`,{gap:2000});
+    const res={date,closed:true,rows:parseMiDay(d)};
+    res.closed=!Object.keys(res.rows).length;
+    if(past) monthDB.daySet(date,res);
+    return res;
+  },
   // 其他指數：手機版只有櫃買指數能用（富果 IX0043，需要金鑰）；美股、韓股的來源不允許瀏覽器直連
   async world(sym){
     if(sym!=='TPEX') return {sym,bars:[],source:null,unsupported:'手機版無法取得（資料來源不允許瀏覽器直連）'};
@@ -1194,9 +1210,127 @@ const serverMarket={
   adjref:(code,from,to)=>api(`/api/market/adjref?code=${encodeURIComponent(code)}&from=${from}&to=${to}`),
   index:ym=>api('/api/market/index?ym='+ym),
   world:sym=>api('/api/market/world?sym='+sym),
+  day:date=>api('/api/market/day?date='+date),
   history:null,
 };
 let market=serverMarket;
+
+// ---- 全市場單日行情：一次下載所有上市股票，組成每檔的歷史日K（取代每檔分月查詢）----
+function parseMiDay(d){
+  const rows={};
+  if(!d||d.stat!=='OK') return rows;
+  for(const t of (d.tables||[])){
+    if(!t.fields||String(t.fields[0]).trim()!=='證券代號'||!Array.isArray(t.data)) continue;
+    for(const r of t.data){
+      const c=numS(r[8]);if(!(c>0)) continue;
+      const p=v=>v>0?v:c;
+      rows[String(r[0]).trim()]=[p(numS(r[5])),p(numS(r[6])),p(numS(r[7])),c,Math.round(numS(r[2])/1000)||0,/X/i.test(String(r[9]||''))?1:0];
+    }
+  }
+  return rows;
+}
+const dayMem=new Map();      // 日期 → {closed, rows:上市, tpex:上櫃或 null}（這次開網頁期間共用）
+let dayReady=null;           // {from, to, ok, failed, shared}
+// GitHub 共用資料庫：GitHub Actions 每個交易日收盤後自動抓全市場行情（mobile/tools/fetch-days.js）
+const SHARED_DAYS='https://raw.githubusercontent.com/JoshhsuC/Stock/main/data/days/';
+async function sharedIndex(){
+  try{
+    const r=await fetch(SHARED_DAYS+'index.json?t='+Math.floor(Date.now()/300e3),{cache:'no-store'});
+    if(!r.ok) return null;
+    const j=await r.json();
+    return {days:new Set(j.days||[]),closed:new Set(j.closed||[]),updated:j.updated};
+  }catch(e){return null;}
+}
+async function sharedDay(date){
+  const r=await fetch(SHARED_DAYS+date+'.json');
+  if(!r.ok) throw new Error('共用資料 HTTP '+r.status);
+  const j=await r.json();
+  return {date,closed:false,rows:j.twse||{},tpex:j.tpex||{},src:'github'};
+}
+// 取得某一天：手機／瀏覽器已存 → GitHub 共用資料 → 自己向證交所抓（只有上市）
+async function getDay(date,idx){
+  const past=date<tpeNow().date;
+  if(past){
+    const hit=await monthDB.dayGet(date);
+    // 舊的快取只有上市；共用資料有這天時改抓有上櫃的版本
+    if(hit&&(hit.closed||hit.tpex||!(idx&&idx.days.has(date)))) return hit;
+  }
+  if(idx&&idx.closed.has(date)) return {date,closed:true,rows:{},tpex:{}};
+  if(idx&&idx.days.has(date)){
+    try{const d=await sharedDay(date);if(past) monthDB.daySet(date,d);return d;}catch(e){console.warn('共用資料',date,e.message);}
+  }
+  const d=await market.day(date);
+  return {date,closed:!!d.closed,rows:d.rows||{},tpex:null};
+}
+function weekdaysBetween(from,to){
+  const out=[],d=new Date(from+'T12:00:00Z'),end=new Date(to+'T12:00:00Z');
+  for(;d<=end;d.setUTCDate(d.getUTCDate()+1)){const w=d.getUTCDay();if(w&&w<6) out.push(d.toISOString().slice(0,10));}
+  return out;
+}
+// 下載 months 個月內每個交易日的全市場行情；已過去的日子有快取，之後只會抓今天
+async function loadDays(months,onProgress){
+  const yms=monthsBack(months),o=yms[yms.length-1];
+  const from=`${o.slice(0,4)}-${o.slice(4)}-01`,to=tpeNow().date;
+  const today=to,need=weekdaysBetween(from,to).filter(d=>!dayMem.has(d)||(d===today&&dayMem.get(d).closed)||(dayMem.get(d).tpex==null&&!dayMem.get(d).closed));
+  const idx=await sharedIndex();
+  let done=0;const failed=[];
+  const one=async d=>{
+    for(let t=0;t<2;t++){
+      try{const r=await getDay(d,idx);dayMem.set(d,{closed:!!r.closed,rows:r.rows||{},tpex:r.tpex||null});return;}
+      catch(e){if(t) failed.push(d);else await sleep(1500);}
+    }
+  };
+  const queue=need.slice();
+  await Promise.all([0,1,2,3].map(async()=>{while(queue.length){const d=queue.shift();await one(d);done++;onProgress&&onProgress(done,need.length);}}));
+  // 今天收盤前沒有資料不算失敗（盤中由即時報價補上）
+  const realFail=failed.filter(d=>d!==today);
+  dayReady={from,to,ok:!realFail.length,failed:realFail,shared:!!idx};
+  return dayReady;
+}
+// 掃描前準備：20 檔以上才用全市場行情（少量股票逐檔查比較快）。失敗就回到逐檔查詢
+async function prepareDays(tickers,months,fillId,txtId){
+  if(!market.day||!tickers.length) return false;
+  // 少量股票又沒有共用資料時，逐檔查比較快
+  if(tickers.length<20&&!(dayReady&&dayReady.shared)&&!(await sharedIndex())) return false;
+  try{
+    const t0=Date.now();
+    const r=await loadDays(months,(d,n)=>{
+      const left=n>d&&d>2?Math.ceil((Date.now()-t0)/d*(n-d)/60000):null;
+      setProgress(fillId,txtId,d,n,`下載全市場每日行情 ${d}/${n}${left?`，約剩 ${left} 分鐘`:''}（證交所限速，第一次較久；下載過的日子會保存，之後只抓新的一天）`);
+    });
+    if(!r.ok){
+      console.warn('全市場行情有缺日，改逐檔查詢',r.failed);
+      setProgress(fillId,txtId,0,1,`有 ${r.failed.length} 天下載失敗（證交所可能暫時封鎖），這次改逐檔查詢；已下載的日子會保留，下次接著下載`);
+      await sleep(2500);
+    }
+    return r.ok;
+  }catch(e){console.warn('全市場行情',e);return false;}
+}
+// 從全市場行情組出某檔的日K；這段期間完全沒有這檔（上櫃股等）就回傳 null
+// 上市股：X 標在除權息當天；上櫃股：標在前一天（次日參考價 ≠ 收盤），組的時候移到隔天
+function historyFromDays(code,from){
+  if(!dayReady||!dayReady.ok||from<dayReady.from) return null;
+  const days=[...dayMem.entries()].filter(([d,v])=>d>=from&&!v.closed).sort((a,b)=>a[0]<b[0]?-1:1);
+  if(!days.length) return null;
+  const isTwse=days.some(([,v])=>v.rows[code]);
+  let market='twse';
+  if(!isTwse){
+    // 上櫃：每一個交易日都要有上櫃資料（某天只有上市的話會缺日，寧可改逐檔）
+    if(!days.every(([,v])=>v.tpex)||!days.some(([,v])=>v.tpex[code])) return null;
+    market='tpex';
+  }
+  const bars=[];let xNext=false;
+  for(const [date,v] of days){
+    const r=(market==='twse'?v.rows:v.tpex)[code];
+    if(!r){continue;}
+    const x=market==='twse'?!!r[5]:xNext;
+    bars.push({date,open:r[0],high:r[1],low:r[2],close:r[3],volume:r[4],...(x?{flag:'X'}:{})});
+    if(market==='tpex') xNext=!!r[5];
+  }
+  if(!bars.length) return null;
+  bars.market=market;
+  return bars;
+}
 
 // ---- 還原股價：用還原序列（富果／Yahoo）推出每天的調整係數 ----
 // 係數的小變動視為四捨五入誤差（還原價只到小數兩位，低價股誤差較大）：門檻 = max(0.1%, 0.012/股價)
@@ -1223,6 +1357,14 @@ function applyRefAdjust(bars,series){
   }
   return {events:events.reverse(),bars:bars.map((b,i)=>({...b,open:b.open*F[i],high:b.high*F[i],low:b.low*F[i],close:b.close*F[i],volume:b.volume*VF[i]}))};
 }
+// 除權息調整係數快取（存瀏覽器 localStorage）：代號 → {checked:已查過的除權息日, events:[{date,factor}], source}
+// 事件發生後係數不會再變；出現新的除權息日才重查
+const adjEventCache=(()=>{
+  const KEY='adjEvents:v1';let map=null,timer=null;
+  const load=()=>{if(map) return map;try{map=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch{map={};}return map;};
+  const save=()=>{clearTimeout(timer);timer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(map));}catch(e){console.warn('還原快取',e);}},1500);};
+  return {get:c=>load()[c],set:(c,v)=>{load()[c]=v;save();}};
+})();
 // 把第 i 根之前的 K 棒乘上係數 f（分割類大幅變動時，成交量反向調整）
 function scaleBefore(bars,i,f){
   const split=f<0.67||f>1.5;
@@ -1235,13 +1377,26 @@ async function adjustHistory(code,bars,meta,from,to){
   for(let i=1;i<n;i++){const r=bars[i].close/bars[i-1].close;if(r>1.105||r<0.895) gaps.push(i);}
   // 台股漲跌幅限制 10%，超過就一定有除權息／分割／減資。
   // 只有證交所日資料會標出除權息日（X），其他來源（櫃買中心、FinMind、Yahoo）沒有標記，一律查還原資料
-  if(!xDays.length&&!gaps.length&&meta.source==='證交所') return bars;
+  if(!xDays.length&&!gaps.length&&(meta.source==='證交所'||meta.xKnown)) return bars;
+  // 之前已經查過這些除權息日：直接套用記住的調整係數，不必再查還原序列
+  const sig=[...xDays,...gaps.map(i=>bars[i].date)];
+  const hit=adjEventCache.get(code);
+  if(hit&&sig.every(d=>hit.checked.includes(d))){
+    const out=bars.map(b=>({...b})),evs=[];
+    for(const ev of hit.events){
+      const idx=out.findIndex(b=>b.date>=ev.date);
+      if(idx>0){scaleBefore(out,idx,ev.factor);evs.push(ev);}
+    }
+    if(evs.length){meta.adjusted=hit.source+'還原';meta.events=evs;}
+    return out;
+  }
   let ref=null;
   try{ref=await market.adjref(code,from,to);}catch(e){console.warn('還原資料',code,e.message);}
   if(ref&&ref.series&&ref.series.length){
     const r=applyRefAdjust(bars,ref.series);
     if(r){
       if(r.events.length){meta.adjusted=ref.source+'還原';meta.events=r.events;}
+      adjEventCache.set(code,{checked:sig,events:r.events.map(e=>({date:e.date,factor:e.factor})),source:ref.source});
       return r.bars;
     }
   }
@@ -1376,6 +1531,16 @@ async function fetchStockHistory(code,months=6,opt={}){
   const from=`${oldest.slice(0,4)}-${oldest.slice(4)}-01`,to=tpeNow().date;
   const meta={source:null,market:null,adjusted:null,events:[],warnings:[],intraday:null};
   let bars=[],preAdjusted=false;
+  // 有全市場單日行情時直接組出來，不必每檔查詢
+  const fromDays=opt.useDays?historyFromDays(code,from):null;
+  if(fromDays){
+    meta.market=fromDays.market;meta.source=fromDays.market==='tpex'?'櫃買中心':'證交所';
+    meta.xKnown=true;   // 除權息日已標出（上櫃用次日參考價推算），沒有就不必查還原序列
+    bars=await adjustHistory(code,fromDays,meta,from,to);
+    if(bars.length) bars=await mergeRealtime(code,bars,meta,opt.rt);
+    const ob=bars.map(b=>({...b,date:new Date(b.date)}));ob.meta=meta;
+    return ob;
+  }
   const first=await market.month(code,yms[0]).catch(()=>({bars:[]}));
   if(!(first.bars||[]).length&&market.history){
     const h=await market.history(code,from,to).catch(()=>null);
@@ -2313,13 +2478,14 @@ async function startScan(){
   const names=await getNameMap(tickers.filter(c=>!nameMap[c]));
   const rtMap=await prefetchRealtime(tickers);
   const nameOf=c=>nameMap[c]||names.get(c)||(rtMap[c]&&rtMap[c].name)||c;
+  const useDays=await prepareDays(tickers,months,'progFill','progTxt');
 
-  const BATCH=3;
+  const BATCH=useDays?8:3;
   for(let idx=0;idx<tickers.length;idx+=BATCH){
     if(shouldStop) break;
     const batch=tickers.slice(idx,idx+BATCH);
     const datas=await Promise.all(batch.map(async code=>{
-      const bars=await fetchStockHistory(code,months,{rt:rtMap});
+      const bars=await fetchStockHistory(code,months,{rt:rtMap,useDays});
       return analyze(code,nameOf(code),bars);
     }));
     for(const r of datas){
@@ -2327,7 +2493,8 @@ async function startScan(){
     }
     done+=batch.length;
     setProgress('progFill','progTxt',done,total,`已掃描 ${done}/${total}（符合：${passed}）`);
-    if(idx+BATCH<tickers.length) await sleep(500);
+    // 用全市場行情時不必等待（只讓畫面更新進度）；逐檔查詢時保留間隔，避免被證交所暫時封鎖
+    if(idx+BATCH<tickers.length) await sleep(useDays?0:500);
   }
 
   scanResults.sort((a,b)=>b.score-a.score);
@@ -2375,13 +2542,14 @@ async function startBounceScan(){
   const total=tickers.length;let done=0,passed=0;
   setProgress('bProgFill','bProgTxt',0,total,`篩出 ${total} 支，取得即時報價...`);
   const rtMap=await prefetchRealtime(tickers);
+  const useDays=await prepareDays(tickers,months,'bProgFill','bProgTxt');
 
-  const BATCH=3;
+  const BATCH=useDays?8:3;
   for(let idx=0;idx<tickers.length;idx+=BATCH){
     if(bShouldStop) break;
     const batch=tickers.slice(idx,idx+BATCH);
     const datas=await Promise.all(batch.map(async code=>{
-      const bars=await fetchStockHistory(code,months,{rt:rtMap});
+      const bars=await fetchStockHistory(code,months,{rt:rtMap,useDays});
       return analyzeBounce(code,nameMap[code]||code,bars,maxBias);
     }));
     for(const r of datas){if(r){bounceResults.push(r);passed++;}}
@@ -2389,7 +2557,7 @@ async function startBounceScan(){
     setProgress('bProgFill','bProgTxt',done,total,`已掃描 ${done}/${total}（候選：${passed}）`);
     document.getElementById('bsPass').textContent=passed;
     document.getElementById('bsHigh').textContent=bounceResults.filter(r=>r.score>=6).length;
-    if(idx+BATCH<tickers.length) await sleep(500);
+    if(idx+BATCH<tickers.length) await sleep(useDays?0:500);
   }
 
   bounceResults.sort((a,b)=>b.score-a.score);
@@ -2640,10 +2808,11 @@ async function analyzePortfolio(){
 
   const datas=[];
   const rtMap=await prefetchRealtime(portfolio.map(h=>h.code));
+  const useDays=await prepareDays(portfolio.map(h=>h.code),months,'portProgFill','portProgTxt');
   for(let i=0;i<portfolio.length;i+=3){
     const batch=portfolio.slice(i,i+3);
     const res=await Promise.all(batch.map(async h=>{
-      const bars=await fetchStockHistory(h.code,months,{rt:rtMap});
+      const bars=await fetchStockHistory(h.code,months,{rt:rtMap,useDays});
       const r=analyze(h.code,h.name,bars);
       if(!r) return null;
       const curPrice=r.price;
@@ -2653,7 +2822,7 @@ async function analyzePortfolio(){
     }));
     datas.push(...res.filter(Boolean));
     setProgress('portProgFill','portProgTxt',i+3,portfolio.length,`分析 ${Math.min(i+3,portfolio.length)}/${portfolio.length}`);
-    if(i+3<portfolio.length) await sleep(500);
+    if(i+3<portfolio.length) await sleep(useDays?0:500);
   }
   document.getElementById('portProgBox').style.display='none';
   const order={stop:0,reduce:1,hold:2};
