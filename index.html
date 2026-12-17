@@ -403,10 +403,31 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
     <div class="money-summary" id="moneySummary"></div>
   </div>
 
+  <!-- 近 3 日交割款 -->
+  <div class="card">
+    <div class="card-title">💵 近 3 日交割款 <span style="font-size:10px;font-weight:400">（照券商 App 的「交割款」填；以上方「帳戶可用資金」當作交割戶餘額逐日累計）</span></div>
+    <div id="settleBox"></div>
+    <div id="settleWarn" style="margin-top:8px;font-size:13px"></div>
+  </div>
+
   <!-- 資金概覽 -->
   <div class="card">
     <div class="card-title">💼 資金概覽</div>
     <div class="stats" id="portStats" style="margin-bottom:0"></div>
+  </div>
+
+  <!-- 長期盈虧走勢 -->
+  <div class="card">
+    <div class="card-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">📈 長期盈虧走勢
+      <span style="font-size:10px;font-weight:400;color:var(--text2)">每次「更新報價」或「技術分析」自動記錄當天一筆（同一天以最後一次為準）</span>
+      <span style="flex:1"></span>
+      <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="recordSnapshot(true)">📸 立即記錄</button>
+      <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="toggleHistTable()">📋 表格</button>
+    </div>
+    <div id="histInfo" style="font-size:12px;min-height:18px;color:var(--text2)"></div>
+    <div id="histWrap" style="position:relative;touch-action:none"><canvas id="histCanvas" style="width:100%;height:220px;display:block"></canvas></div>
+    <div id="histTable" style="display:none;max-height:260px;overflow:auto;margin-top:8px"></div>
+    <div style="font-size:10px;color:var(--text2);margin-top:4px">記錄的是「當時持股」的未實現損益；賣出後的已實現損益不在其中。用圖片更新庫存換股時，成本會跟著改變。</div>
   </div>
 
   <!-- 操作按鈕 -->
@@ -418,6 +439,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <button class="btn btn-green" onclick="analyzePortfolio()">📊 技術分析</button>
       <button class="btn btn-secondary" onclick="refreshPortfolioPrices(this)">🔄 更新報價</button>
       <button class="btn btn-secondary" onclick="exportPortfolioCSV()">📤 匯出 CSV</button>
+      <button class="btn btn-green" onclick="exportPortfolioXlsx()">📊 下載 Excel</button>
       <button class="btn btn-warn" onclick="clearPortfolio()">🗑 清空庫存</button>
     </div>
   </div>
@@ -794,6 +816,7 @@ function switchTab(tab){
   else btn.classList.add('active');
   if(tab==='admin'){loadAdminUsers();return;}
   if(tab==='scan') refreshMarketBanner();
+  if(tab==='portfolio'){renderSettle();setTimeout(renderHistory,0);}
   if(tab==='portfolio'){
     renderPortfolio();
     if(!autoPriceTried&&portfolio.some(h=>h.curPrice==null)){autoPriceTried=true;refreshPortfolioPrices();}
@@ -2779,6 +2802,7 @@ async function refreshPortfolioPrices(srcBtn){
       }
     });
     savePortfolio();renderPortfolio();
+    recordSnapshot(false);
   }catch(e){alert('報價更新失敗：'+e.message);
   }finally{btn.disabled=false;if(srcBtn)btn.textContent='🔄 更新報價';}
 }
@@ -2828,6 +2852,12 @@ async function analyzePortfolio(){
   const order={stop:0,reduce:1,hold:2};
   datas.sort((a,b)=>order[a.dg.level]-order[b.dg.level]||a.pnlPct-b.pnlPct);
   portDiagResults=datas;
+  // 用技術分析取得的最新價記錄當天盈虧
+  if(datas.length){
+    const pm={};datas.forEach(r=>pm[r.code]=r.curPrice);
+    const ld=datas.map(r=>r.lastDate).filter(Boolean).map(d=>new Date(d).toISOString().slice(0,10)).sort().pop();
+    recordSnapshot(false,pm,ld);
+  }
 
   const totalCost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
   const totalPnl=datas.reduce((a,r)=>a+r.pnlAmt,0);
@@ -3059,6 +3089,7 @@ function updateMoneySummary(){
     if(suggestPerTrade>0) html+=`<div class="ms-card"><div class="ml">建議單筆上限</div><div class="mv blue">${fmt(suggestPerTrade)}</div><div style="font-size:10px;color:var(--text2);margin-top:3px">依「最大虧損÷停損%」</div></div>`;
   }
   document.getElementById('moneySummary').innerHTML=html;
+  updateSettleWarn();   // 可用資金改了，交割款餘額跟著重算
   if(!loadingSettings) saveMoneySettings();
 }
 const MONEY_FIELDS=['totalAsset','stockBudget','availableCash','stopLossPct','maxLossPerTrade'];
@@ -3083,6 +3114,205 @@ async function loadMoneySettings(){
   });
   updateMoneySummary();
   loadingSettings=false;
+}
+
+// ============================================================
+// 盈虧走勢與交割款（ledger：伺服器版存帳號裡，單機版存瀏覽器）
+// ============================================================
+let ledger={history:[],settle:[]},histTableOpen=false,histHover=null;
+async function loadLedger(){
+  let d={};
+  try{d=MODE==='standalone'?{data:SA.get('ledger',{})}:await api('/api/data/ledger');}catch(e){console.warn('盈虧紀錄',e);}
+  const v=d.data||{};
+  ledger={history:Array.isArray(v.history)?v.history:[],settle:Array.isArray(v.settle)?v.settle:[]};
+  renderSettle();renderHistory();
+}
+let saveLedgerTimer=null;
+function saveLedger(){
+  clearTimeout(saveLedgerTimer);
+  saveLedgerTimer=setTimeout(()=>{
+    if(MODE==='standalone'){SA.set('ledger',ledger);return;}
+    api('/api/data/ledger',{method:'PUT',body:{data:ledger}}).catch(e=>console.error('盈虧紀錄儲存失敗',e));
+  },500);
+}
+const moneyFmt=n=>(n<0?'-':'')+'$'+Math.round(Math.abs(n)).toLocaleString();
+function nextWeekdays(from,n){
+  const out=[],d=new Date(from+'T12:00:00Z');
+  while(out.length<n){const w=d.getUTCDay();if(w&&w<6) out.push(d.toISOString().slice(0,10));d.setUTCDate(d.getUTCDate()+1);}
+  return out;
+}
+// 交割款：保留今天以後的列，補滿 3 列（日期預設為今天起的平日，可自行修改）
+function settleRows(){
+  const today=tpeNow().date;
+  let rows=ledger.settle.filter(r=>r.date>=today);
+  for(const d of nextWeekdays(today,6)){if(rows.length>=3) break;if(!rows.some(r=>r.date===d)) rows.push({date:d,pay:0,recv:0});}
+  rows.sort((a,b)=>a.date<b.date?-1:1);
+  return rows;
+}
+// 逐日累計：餘額 = 可用資金 + 累計(應收 − 應付)；餘額 < 0 就是交割款不足
+function computeSettle(rows,cash){
+  let bal=cash;
+  return rows.map(r=>{bal+=(+r.recv||0)-(+r.pay||0);return {...r,net:(+r.recv||0)-(+r.pay||0),balance:bal,short:bal<0};});
+}
+function renderSettle(){
+  const box=document.getElementById('settleBox');if(!box) return;
+  const rows=settleRows();
+  ledger.settle=rows;
+  const wd=d=>'日一二三四五六'[new Date(d+'T12:00:00Z').getUTCDay()];
+  box.innerHTML=`<table class="port-tbl" style="max-width:640px"><thead><tr><th>交割日</th><th>應付（買進）</th><th>應收（賣出）</th><th>當日淨額</th><th>累計後餘額</th></tr></thead><tbody>${
+    rows.map((r,i)=>`<tr>
+      <td><input type="date" value="${esc(r.date)}" data-si="${i}" data-sk="date" style="width:140px"> <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
+      <td><input type="number" min="0" step="1" value="${r.pay||''}" placeholder="0" data-si="${i}" data-sk="pay" style="width:120px"></td>
+      <td><input type="number" min="0" step="1" value="${r.recv||''}" placeholder="0" data-si="${i}" data-sk="recv" style="width:120px"></td>
+      <td id="sNet${i}"></td><td id="sBal${i}"></td></tr>`).join('')}</tbody></table>`;
+  box.querySelectorAll('input[data-si]').forEach(el=>el.addEventListener('change',()=>{
+    const r=ledger.settle[+el.dataset.si];
+    r[el.dataset.sk]=el.dataset.sk==='date'?el.value:Math.max(0,parseFloat(el.value)||0);
+    if(el.dataset.sk==='date') renderSettle(); else updateSettleWarn();
+    saveLedger();
+  }));
+  updateSettleWarn();
+}
+function updateSettleWarn(){
+  const warn=document.getElementById('settleWarn');if(!warn) return;
+  const cash=parseFloat(document.getElementById('availableCash')?.value)||0;
+  const res=computeSettle(ledger.settle,cash);
+  res.forEach((r,i)=>{
+    const n=document.getElementById('sNet'+i),b=document.getElementById('sBal'+i);
+    if(n){n.textContent=r.net?moneyFmt(r.net):'—';n.className=r.net>0?'green':r.net<0?'red':'';}
+    if(b){b.innerHTML=r.short?`<b class="red">${moneyFmt(r.balance)}</b>`:moneyFmt(r.balance);}
+  });
+  const short=res.filter(r=>r.short);
+  const anyPay=res.some(r=>r.pay>0);
+  if(short.length){
+    const f=short[0];
+    warn.innerHTML=`<span class="red">🚨 交割款不足：${md(f.date)} 需付 ${moneyFmt(f.pay)}，累計後差 <b>${moneyFmt(-f.balance)}</b>，請在 ${md(f.date)} 早上 10 點前存入交割帳戶。</span>${short.length>1?`<br><span class="red">其他不足日：${short.slice(1).map(r=>`${md(r.date)} 差 ${moneyFmt(-r.balance)}`).join('、')}</span>`:''}${cash<=0?'<br><span style="color:var(--text2)">（「帳戶可用資金」還沒填，以 0 計算）</span>':''}`;
+  }else if(anyPay){
+    warn.innerHTML=`<span class="green">✅ 交割款足夠，最低餘額 ${moneyFmt(Math.min(...res.map(r=>r.balance)))}</span>`;
+  }else warn.innerHTML='<span style="color:var(--text2)">尚未輸入交割款</span>';
+  const tab=document.getElementById('tbtn-portfolio');
+  if(tab) tab.textContent=short.length?'📋 我的庫存 🚨':'📋 我的庫存';
+}
+// 記錄當天盈虧：prices 可指定 {代號:價格}（技術分析用），沒有就用庫存的現價
+function recordSnapshot(manual,prices,date){
+  if(!portfolio.length){if(manual) alert('庫存為空');return;}
+  const priced=portfolio.map(h=>({h,p:prices&&prices[h.code]!=null?prices[h.code]:h.curPrice})).filter(x=>x.p>0);
+  if(priced.length<portfolio.length*0.8){if(manual) alert(`只有 ${priced.length}/${portfolio.length} 檔有現價，請先「更新報價」`);return;}
+  const cost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
+  const value=priced.reduce((a,x)=>a+x.p*x.h.qty,0)+portfolio.filter(h=>!priced.some(x=>x.h===h)).reduce((a,h)=>a+h.cost*h.qty,0);
+  const d=date||portfolio.map(h=>h.priceDate).filter(Boolean).sort().pop()||tpeNow().date;
+  const e={date:d,cost:Math.round(cost),value:Math.round(value),pnl:Math.round(value-cost),pnlPct:cost>0?Math.round((value-cost)/cost*10000)/100:0,
+    cash:parseFloat(document.getElementById('availableCash')?.value)||0,n:portfolio.length,intraday:portfolio.some(h=>h.priceIntraday),at:new Date().toISOString()};
+  ledger.history=ledger.history.filter(x=>x.date!==d).concat([e]).sort((a,b)=>a.date<b.date?-1:1).slice(-2000);
+  saveLedger();renderHistory();
+  if(manual) document.getElementById('histInfo').textContent=`已記錄 ${d}：損益 ${moneyFmt(e.pnl)}（${e.pnlPct}%）`;
+}
+function toggleHistTable(){histTableOpen=!histTableOpen;renderHistory();}
+function renderHistory(){
+  const cv=document.getElementById('histCanvas');if(!cv) return;
+  const H=ledger.history,info=document.getElementById('histInfo');
+  const tbl=document.getElementById('histTable');
+  tbl.style.display=histTableOpen?'':'none';
+  if(histTableOpen) tbl.innerHTML=`<table class="port-tbl"><thead><tr><th>日期</th><th>持股數</th><th>總成本</th><th>市值</th><th>未實現損益</th><th>損益%</th><th>可用資金</th></tr></thead><tbody>${
+    H.slice().reverse().map(x=>`<tr><td>${esc(x.date)}${x.intraday?' <span style="font-size:9px;color:var(--yellow)">盤中</span>':''}</td><td>${x.n}</td><td>${moneyFmt(x.cost)}</td><td>${moneyFmt(x.value)}</td><td class="${x.pnl>=0?'green':'red'}">${moneyFmt(x.pnl)}</td><td class="${x.pnl>=0?'green':'red'}">${x.pnlPct.toFixed(2)}%</td><td>${x.cash?moneyFmt(x.cash):'—'}</td></tr>`).join('')||'<tr><td colspan="7">尚無紀錄</td></tr>'}</tbody></table>`;
+  const dpr=window.devicePixelRatio||1,W=cv.clientWidth||600,Hh=cv.clientHeight||220;
+  cv.width=W*dpr;cv.height=Hh*dpr;
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,Hh);
+  if(!H.length){info.textContent='尚無紀錄。按「更新報價」後會自動記錄今天一筆。';return;}
+  const left=8,right=78,top=10,bottom=20,pw=W-left-right,ph=Hh-top-bottom;
+  let hi=Math.max(0,...H.map(x=>x.pnl)),lo=Math.min(0,...H.map(x=>x.pnl));
+  const pad=(hi-lo)*0.08||1000;hi+=pad;lo-=pad;
+  const n=H.length,x=i=>left+(n===1?pw/2:i/(n-1)*pw),y=v=>top+(hi-v)/(hi-lo)*ph;
+  g.font='11px sans-serif';g.strokeStyle='#3d454c';g.fillStyle='#8c9bab';g.textAlign='left';
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;g.beginPath();g.moveTo(left,y(v));g.lineTo(W-right,y(v));g.stroke();g.fillText(moneyFmt(v),W-right+4,y(v)+4);}
+  g.strokeStyle='#8c9bab';g.setLineDash([3,3]);g.beginPath();g.moveTo(left,y(0));g.lineTo(W-right,y(0));g.stroke();g.setLineDash([]);
+  g.textAlign='center';
+  const step=Math.max(1,Math.ceil(n/6));for(let i=0;i<n;i+=step) g.fillText(H[i].date.slice(5).replace('-','/'),x(i),Hh-4);
+  // 損益線（正值紅、負值綠，台股慣例）
+  g.lineWidth=2;
+  for(let i=1;i<n;i++){g.strokeStyle=(H[i].pnl+H[i-1].pnl)/2>=0?'#e06c75':'#4caf82';g.beginPath();g.moveTo(x(i-1),y(H[i-1].pnl));g.lineTo(x(i),y(H[i].pnl));g.stroke();}
+  g.lineWidth=1;
+  H.forEach((p,i)=>{g.fillStyle=p.pnl>=0?'#e06c75':'#4caf82';g.beginPath();g.arc(x(i),y(p.pnl),n>60?1.5:3,0,7);g.fill();});
+  const j=histHover!=null&&histHover<n?histHover:n-1,p=H[j];
+  if(histHover!=null){g.strokeStyle='rgba(205,214,223,.5)';g.beginPath();g.moveTo(x(j),top);g.lineTo(x(j),top+ph);g.stroke();}
+  const first=H[0];
+  info.innerHTML=`<b style="color:var(--text)">${esc(p.date)}</b>${p.intraday?'（盤中）':''}　市值 ${moneyFmt(p.value)}　成本 ${moneyFmt(p.cost)}　未實現損益 <b class="${p.pnl>=0?'green':'red'}">${moneyFmt(p.pnl)}（${p.pnlPct.toFixed(2)}%）</b>`+
+    (n>1?`　｜自 ${esc(first.date)} 起損益變化 <span class="${p.pnl-first.pnl>=0?'green':'red'}">${moneyFmt(p.pnl-first.pnl)}</span>，共 ${n} 筆`:'');
+  cv._hx={left,pw,n};
+}
+(function(){
+  const wrap=document.getElementById('histWrap');if(!wrap) return;
+  const mv=cx=>{const cv=document.getElementById('histCanvas'),m=cv._hx;if(!m) return;const r=wrap.getBoundingClientRect();
+    histHover=m.n===1?0:Math.max(0,Math.min(m.n-1,Math.round((cx-r.left-m.left)/m.pw*(m.n-1))));renderHistory();};
+  wrap.addEventListener('mousemove',e=>mv(e.clientX));
+  wrap.addEventListener('mouseleave',()=>{histHover=null;renderHistory();});
+  wrap.addEventListener('touchmove',e=>mv(e.touches[0].clientX),{passive:true});
+  window.addEventListener('resize',()=>renderHistory());
+})();
+
+// ---- Excel（.xlsx）：不需外部套件，自己組 ZIP（不壓縮）＋ OOXML ----
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++) c=CRC_T[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function zipStore(files){
+  const enc=new TextEncoder(),parts=[],central=[];let off=0;
+  const u16=v=>[v&255,(v>>8)&255],u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>>24)&255];
+  for(const f of files){
+    const name=enc.encode(f.name),data=typeof f.data==='string'?enc.encode(f.data):f.data,crc=crc32(data);
+    const head=[...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x5821),...u32(crc),...u32(data.length),...u32(data.length),...u16(name.length),...u16(0)];
+    parts.push(new Uint8Array([...u32(0x04034b50),...head]),name,data);
+    central.push(new Uint8Array([...u32(0x02014b50),...u16(20),...head,...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),name);
+    off+=30+name.length+data.length;
+  }
+  const cs=central.reduce((a,b)=>a+b.length,0);
+  const end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(files.length),...u16(files.length),...u32(cs),...u32(off),...u16(0)]);
+  return new Blob([...parts,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+// sheets: [{name, rows:[[值,...]], widths:[欄寬]}]；數字存成數字（可加總），其餘為文字；第一列粗體
+function buildXlsx(sheets){
+  const x=s=>String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const col=i=>{let s='';i++;while(i){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;};
+  const files=[];
+  files.push({name:'[Content_Types].xml',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`});
+  files.push({name:'_rels/.rels',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'});
+  files.push({name:'xl/workbook.xml',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s,i)=>`<sheet name="${x(s.name.replace(/[\[\]:*?\/\\]/g,'').slice(0,31))}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`});
+  files.push({name:'xl/_rels/workbook.xml.rels',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`});
+  // 樣式：0 一般、1 粗體標題、2 千分位整數、3 兩位小數
+  files.push({name:'xl/styles.xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>'});
+  sheets.forEach((s,si)=>{
+    const rows=s.rows.map((r,ri)=>`<row r="${ri+1}">${r.map((v,ci)=>{
+      const ref=col(ci)+(ri+1);
+      if(v==null||v==='') return '';
+      if(typeof v==='number'&&Number.isFinite(v)) return `<c r="${ref}" s="${ri===0?1:Number.isInteger(v)?2:3}"><v>${v}</v></c>`;
+      return `<c r="${ref}" t="inlineStr"${ri===0?' s="1"':''}><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+    }).join('')}</row>`).join('');
+    const cols=s.widths?`<cols>${s.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols>`:'';
+    files.push({name:`xl/worksheets/sheet${si+1}.xml`,data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${rows}</sheetData></worksheet>`});
+  });
+  return zipStore(files);
+}
+function portfolioXlsxSheets(){
+  const r2=v=>Math.round(v*100)/100;
+  const hold=[['代號','名稱','股數','成本價','現價','成本','市值','損益','損益%','報價日期','備註']];
+  portfolio.forEach(h=>{
+    const cost=h.cost*h.qty,cur=h.curPrice,val=cur!=null?cur*h.qty:null;
+    hold.push([h.code,h.name,h.qty,h.cost,cur??'',Math.round(cost),val!=null?Math.round(val):'',val!=null?Math.round(val-cost):'',val!=null?r2((val-cost)/cost*100):'',h.priceDate||'',h.note||'']);
+  });
+  const tc=portfolio.reduce((a,h)=>a+h.cost*h.qty,0),tv=portfolio.reduce((a,h)=>a+(h.curPrice!=null?h.curPrice:h.cost)*h.qty,0);
+  hold.push([]);hold.push(['合計','','','','',Math.round(tc),Math.round(tv),Math.round(tv-tc),tc>0?r2((tv-tc)/tc*100):'','','']);
+  const hist=[['日期','持股數','總成本','市值','未實現損益','損益%','可用資金','盤中']];
+  ledger.history.forEach(x=>hist.push([x.date,x.n,x.cost,x.value,x.pnl,x.pnlPct,x.cash||'',x.intraday?'是':'']));
+  const cash=parseFloat(document.getElementById('availableCash')?.value)||0;
+  const st=[['交割日','應付（買進）','應收（賣出）','當日淨額','累計後餘額','狀態']];
+  computeSettle(ledger.settle,cash).forEach(r=>st.push([r.date,r.pay||0,r.recv||0,r.net,Math.round(r.balance),r.short?'交割款不足':'足夠']));
+  st.push([]);st.push(['帳戶可用資金',cash]);
+  return [{name:'庫存明細',rows:hold,widths:[9,14,10,10,10,13,13,13,9,12,16]},{name:'盈虧走勢',rows:hist,widths:[12,8,14,14,14,9,14,6]},{name:'交割款',rows:st,widths:[14,14,14,13,14,12]}];
+}
+function exportPortfolioXlsx(){
+  if(!portfolio.length&&!ledger.history.length){alert('沒有資料');return;}
+  const blob=buildXlsx(portfolioXlsxSheets());
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=`我的庫存_${tpeNow().date}.xlsx`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
 }
 
 // ============================================================
@@ -3534,7 +3764,7 @@ async function onLoggedIn(user){
   scanResults=[];bounceResults=[];autoPriceTried=false;
   document.getElementById('holdingsAnalysis').style.display='none';
   renderTable();
-  await Promise.all([loadPortfolio(),loadMoneySettings()]);
+  await Promise.all([loadPortfolio(),loadMoneySettings(),loadLedger()]);
   renderPortfolio();
   switchTab('portfolio');
 }
