@@ -859,6 +859,36 @@ function pickQuote(c,off,rts){
 
 const saMarketOf={};
 let saPricesCache=null;
+// 單機版歷史資料快取（IndexedDB）：只存證交所已過去月份的原始日K，鍵為「代號:年月」。失敗時一律當作沒有快取
+const monthDB=(()=>{
+  let p=null;
+  const open=()=>p||(p=new Promise((res,rej)=>{
+    try{
+      const r=indexedDB.open('stock-cache',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('months');
+      r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
+    }catch(e){rej(e);}
+  }));
+  const run=(mode,fn)=>open().then(db=>new Promise((res,rej)=>{
+    const t=db.transaction('months',mode),req=fn(t.objectStore('months'));
+    t.oncomplete=()=>res(req&&req.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);
+  }));
+  const api={
+    get:k=>run('readonly',s=>s.get(k)).catch(()=>undefined),
+    set:(k,v)=>run('readwrite',s=>s.put(v,k)).catch(()=>{}),
+    // 刪掉 14 個月前的資料
+    prune(){
+      const d=new Date();d.setMonth(d.getMonth()-14);
+      const lim=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}`;
+      open().then(db=>{
+        const s=db.transaction('months','readwrite').objectStore('months'),c=s.openCursor();
+        c.onsuccess=()=>{const cur=c.result;if(!cur) return;if(String(cur.key).split(':')[1]<lim) cur.delete();cur.continue();};
+      }).catch(()=>{});
+    },
+  };
+  setTimeout(()=>{if(typeof indexedDB!=='undefined') api.prune();},5000);
+  return api;
+})();
 const saMarket={
   async prices(){
     if(saPricesCache&&saPricesCache.exp>Date.now()) return saPricesCache.value;
@@ -895,10 +925,20 @@ const saMarket={
     });
   },
   async month(code,ym){
+    const past=ym<tpeNow().date.slice(0,7).replace('-','');   // 已過去的月份不會再變，存在瀏覽器 IndexedDB
+    if(past){
+      const hit=await monthDB.get(code+':'+ym);
+      if(hit&&hit.bars&&hit.bars.length){saMarketOf[code]='twse';return hit;}
+    }
     if(saMarketOf[code]!=='tpex'){
       try{
         const bars=parseTwseMonth(await directJson(`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?stockNo=${code}&date=${ym}01&response=json`));
-        if(bars.length){saMarketOf[code]='twse';return {bars,market:'twse',source:'證交所'};}
+        if(bars.length){
+          saMarketOf[code]='twse';
+          const res={bars,market:'twse',source:'證交所'};
+          if(past) monthDB.set(code+':'+ym,res);
+          return res;
+        }
       }catch(e){}
     }
     const tok=saFinmindToken();
@@ -1324,6 +1364,48 @@ function granville(c){
   return out;
 }
 
+// ---- 葛蘭碧賣點 5–8（只用於庫存診斷）----
+function ma20Slope(c){
+  const {i,ma20}=c;
+  return (ma20[i]!=null&&ma20[i-5]!=null)?(ma20[i]-ma20[i-5])/ma20[i-5]*100:0;
+}
+function granvilleSell(c){
+  const {i,C,O,H,L,ma20}=c,out=[];
+  const m=ma20[i];
+  if(i<12||m==null||ma20[i-5]==null) return out;
+  const black=C[i]<O[i],slope5=ma20Slope(c);
+  const flatOrDown=slope5<0.15,down=slope5<-0.15;
+  let aboveRecent=false;for(let j=i-5;j<i;j++) if(ma20[j]!=null&&C[j]>ma20[j]) aboveRecent=true;
+  const justCrossed=C[i]<m&&((ma20[i-1]!=null&&C[i-1]>=ma20[i-1])||(ma20[i-2]!=null&&C[i-2]>=ma20[i-2]));
+  // 賣點7：月線向下，股價曾短暫站上又跌破（假突破）
+  if(down&&justCrossed&&black&&aboveRecent) out.push({n:7,label:'賣點7 假突破跌破'});
+  // 賣點5：月線轉平下彎，股價由上往下跌破
+  else if(flatOrDown&&justCrossed&&black) out.push({n:5,label:'賣點5 跌破月線'});
+  // 賣點6：月線向下，股價在月線下，反彈貼近月線受阻收黑
+  if(!out.length&&down&&C[i]<m&&black&&C[i]<C[i-1]&&!aboveRecent){
+    let touch=false;for(let j=i-4;j<=i;j++) if(ma20[j]!=null&&H[j]>=ma20[j]*0.985) touch=true;
+    if(touch) out.push({n:6,label:'賣點6 反彈受阻'});
+  }
+  // 賣點8：正乖離過大＋爆量長黑／長上影線
+  const range=H[i]-L[i],upper=H[i]-Math.max(C[i],O[i]),body=Math.abs(C[i]-O[i]);
+  const longBlack=black&&(pct(O[i],C[i])>=3||c.chg<=-3),longUpper=range>0&&upper>=Math.max(2*body,0.5*range)&&range/C[i]>=0.03;
+  if(c.bias20>=15&&(longBlack||longUpper)&&c.volR>=1.5) out.push({n:8,label:'賣點8 正乖離過大'});
+  return out;
+}
+// 跌破上升切線（連接最近兩個遞升低點），今天收黑收盤跌破、昨天仍在線上
+function ascLineBreak(c){
+  const {i,L,C,O}=c;
+  const lo=pivotsOf(L,2,'low').filter(x=>x<=i-2&&x>=i-60);
+  for(let k=lo.length-1;k>=1;k--){
+    const a=lo[k-1],b=lo[k];
+    if(L[b]>L[a]&&b-a>=5){
+      const slope=(L[b]-L[a])/(b-a),lineAt=j=>L[b]+slope*(j-b);
+      return (C[i]<lineAt(i)&&C[i]<O[i]&&C[i-1]>=lineAt(i-1)*0.998)?{line:lineAt(i)}:null;
+    }
+  }
+  return null;
+}
+
 // ---- 第四階段：K線實體與攻擊量 ----
 function attackK(c){
   const {i,C,O,H,L}=c,res={attack:false,strong:false,fullBody:false};
@@ -1379,6 +1461,115 @@ function stopVolume(c){
     if(a<=0||V[j]>a*0.5) continue;
     let low10=Infinity;for(let k=j-10;k<j;k++) low10=Math.min(low10,L[k]);
     if(L[j]>=low10&&(ma20[j]==null||C[j]>=ma20[j]*0.99)) return {j,ratio:V[j]/a};
+  }
+  return null;
+}
+// 低檔雙K轉折（album2）：長紅吞噬／長紅貫穿／破高貫穿，需低檔且有量
+function lowTwoBar(c){
+  const {i,C,O,H}=c,a=i-1;
+  if(i<3||!(c.bias20<=-5||pos60(c)<=0.3||posOf(c,C[a])<=0.3)) return null;
+  if(!(C[a]<O[a]&&pct(O[a],C[a])>=2&&C[i]>O[i]&&c.chg>=2&&c.volR>=1.2)) return null;
+  if(O[i]<=C[a]*1.003&&C[i]>=O[a]) return '長紅吞噬';
+  if(C[i]>H[a]&&O[i]<=C[a]*1.01) return '破高貫穿';
+  if(C[i]>(O[a]+C[a])/2&&O[i]<=C[a]*1.01) return '長紅貫穿';
+  return null;
+}
+// 低檔島型反轉（album5/8）：向下跳空後底部盤整，再向上跳空，島在缺口之間
+function lowIsland(c){
+  const {i,H,L,C,O}=c;
+  for(let g2=i;g2>=Math.max(3,i-9);g2--){
+    if(!(L[g2]>H[g2-1]*1.002)) continue;
+    for(let g1=g2-2;g1>=Math.max(1,g2-20);g1--){
+      if(H[g1]<L[g1-1]*0.998){
+        let ok=true,isleTop=-Infinity;
+        for(let j=g1;j<g2;j++){isleTop=Math.max(isleTop,H[j]);if(H[j]>=L[g1-1]) ok=false;}
+        // 低檔：島的最低點位在近 60 根區間的下方 35%
+        let isleLow=Infinity;for(let j=g1;j<g2;j++) isleLow=Math.min(isleLow,L[j]);
+        if(ok&&L[g2]>isleTop*1.002&&C[i]>=L[g2]&&C[i]>O[i]&&posOf(c,isleLow)<=0.35) return {g1,g2};
+        break;
+      }
+    }
+  }
+  return null;
+}
+// ---- v3 補強（study_data/Josh規則說明-v3-完整補強版.md、rules-section-v3.js，改寫成共用 ctx 版本）----
+// 第 j 根的量比（相對它前 5 日均量）
+function volRAt(c,j){let s=0,n=0;for(let k=j-5;k<j;k++) if(k>=0){s+=c.V[k];n++;}return n&&s>0?c.V[j]/(s/n):1;}
+// 1. 布林通道：前 10 日內有通道寬度 ≤6%（壓縮），今日量比 ≥1.5 的紅K收盤突破上軌（MA20+2σ）
+function bollinger(c){
+  const {i,C,O,ma20}=c;
+  const sd=j=>{if(j<19||ma20[j]==null) return null;let s=0;for(let k=j-19;k<=j;k++) s+=(C[k]-ma20[j])**2;return Math.sqrt(s/20);};
+  const bw=j=>{const d=sd(j);return d==null||!ma20[j]?null:4*d/ma20[j];};
+  const d=sd(i);if(d==null) return null;
+  const upper=ma20[i]+2*d;
+  let squeezed=false;for(let j=i-10;j<i;j++){const w=bw(j);if(w!=null&&w<=0.06){squeezed=true;break;}}
+  return {upper,bandwidth:4*d/ma20[i],squeezed,breakout:squeezed&&C[i]>upper&&c.volR>=1.5&&C[i]>O[i]};
+}
+// 2. 黃金分割：前波（近 40 日最低 → 之後的最高）拉回 0.35～0.65，今日收盤守住 0.5 且收紅
+function fibSupport(c){
+  const {i,H,L,C,O}=c;
+  if(i<30||!(C[i]>O[i])) return null;
+  let hiJ=-1;for(let j=i-25;j<i-2;j++) if(hiJ<0||H[j]>H[hiJ]) hiJ=j;
+  let lo=Infinity;for(let j=Math.max(0,hiJ-30);j<hiJ;j++) lo=Math.min(lo,L[j]);
+  const hi=H[hiJ],range=hi-lo;
+  if(!(range>0&&range/lo>=0.1)) return null;                       // 前波至少漲 10% 才算波段
+  let pull=Infinity;for(let j=hiJ+1;j<=i;j++) pull=Math.min(pull,L[j]);
+  const ratio=(hi-pull)/range;
+  return ratio>=0.35&&ratio<=0.65&&C[i]>=hi-range*0.5?{ratio,hi,lo}:null;
+}
+// 3. 上方爆量上影線壓力：近 20 日內量比 ≥2、上影線 ≥ 實體的 K 線，今日收盤在其最高點下方 5% 內
+function shadowBarrier(c){
+  const {i,H,C,O}=c;let top=0;
+  for(let j=Math.max(1,i-19);j<i;j++){
+    const up=H[j]-Math.max(O[j],C[j]),body=Math.abs(C[j]-O[j]);
+    if(volRAt(c,j)>=2&&up>0&&up>=body&&H[j]>top) top=H[j];
+  }
+  if(top>0&&C[i]<top){const d=(top-C[i])/C[i]*100;if(d<5) return {top,dist:d};}
+  return null;
+}
+// 4. 飆股預備：MA5/10/20/60 最大最小差 ≤ 收盤 3.5%（昨日），今日量比 ≥2、漲幅 ≥3% 且收盤高於四條均線
+//    書上另有「股本 < 50 億」，目前沒有股本資料，未檢查
+function surgeCandidate(c){
+  const {i,C,ma5,ma10,ma20,ma60}=c,j=i-1;
+  const a=[ma5[j],ma10[j],ma20[j],ma60[j]];
+  if(a.some(v=>v==null)) return null;
+  const spread=(Math.max(...a)-Math.min(...a))/C[j];
+  const top=Math.max(ma5[i],ma10[i],ma20[i],ma60[i]);
+  return spread<=0.035&&c.volR>=2&&c.chg>=3&&C[i]>top?{spread:spread*100}:null;
+}
+// 5. 週K（由日K合成，週一為一週開始）
+function weeklyOf(c){
+  const w=[];
+  c.bars.forEach((b,j)=>{
+    const d=new Date(b.date),day=(d.getUTCDay()+6)%7,mon=new Date(d.getTime()-day*86400e3).toISOString().slice(0,10);
+    const last=w[w.length-1];
+    if(last&&last.key===mon){last.high=Math.max(last.high,c.H[j]);last.low=Math.min(last.low,c.L[j]);last.close=c.C[j];}
+    else w.push({key:mon,open:c.O[j],high:c.H[j],low:c.L[j],close:c.C[j]});
+  });
+  return w;
+}
+// 週線大層級壓力：收盤在「最近 2 週以前的週線最高點」下方 5% 內
+function weeklyResistance(c){
+  const w=weeklyOf(c);if(w.length<8) return null;
+  let top=-Infinity;for(let k=0;k<w.length-2;k++) top=Math.max(top,w[k].high);
+  const p=c.C[c.i];
+  return p<top&&(top-p)/p<0.05?{top}:null;
+}
+// 週線 MA5 > MA10 > MA20（長線三重篩選的週線條件；月線條件資料不足未檢查）
+function weeklyBull(c){
+  const w=weeklyOf(c);if(w.length<20) return false;
+  const m=n=>w.slice(-n).reduce((s,x)=>s+x.close,0)/n;
+  return m(5)>m(10)&&m(10)>m(20);
+}
+// 一字底突破：20～60 根窄幅橫盤（高低差 ≤12%），今日帶量紅K（漲幅≥2%、量比≥1.5）收盤突破區間最高點
+function flatBaseBreak(c){
+  const {i,H,L,C,O}=c;
+  if(!(C[i]>O[i]&&c.chg>=2&&c.volR>=1.5)) return null;
+  for(let N=60;N>=20;N--){
+    const s=i-N;if(s<0) continue;
+    let hi=-Infinity,lo=Infinity;
+    for(let j=s;j<i;j++){hi=Math.max(hi,H[j]);lo=Math.min(lo,L[j]);}
+    if(lo>0&&(hi-lo)/lo<=0.12&&C[i]>hi&&C[i-1]<=hi) return {N,hi,lo};
   }
   return null;
 }
@@ -1527,6 +1718,9 @@ function dangers(c,tr,div){
     let pk=-Infinity;for(let k=i-21;k<i-1;k++) pk=Math.max(pk,H[k]);
     if(C[i-1]>pk&&C[i]<pk) out.push('高檔假突破真拉回');
   }
+  // album2：高檔烏雲罩頂（紅K後黑K收盤深入紅K實體1/2以上）與夜星反轉
+  if(high&&black&&C[i-1]>O[i-1]&&pct(C[i-1],O[i-1])>=2&&O[i]>=C[i-1]*0.998&&C[i]<(O[i-1]+C[i-1])/2&&C[i]>O[i-1]&&!out.includes('高檔長黑吞噬')) out.push('烏雲罩頂');
+  if(high&&i>=3&&longBlack&&C[i-2]>O[i-2]&&pct(C[i-2],O[i-2])>=2.5&&Math.abs(pct(C[i-1],O[i-1]))<=1.2&&Math.min(O[i-1],C[i-1])>=C[i-2]*0.995&&C[i]<(O[i-2]+C[i-2])/2) out.push('夜星反轉');
   // album8：季線下彎壓力（反彈到下彎 MA60 附近收長黑）
   if(c.ma60[i]!=null&&c.ma60[i-5]!=null&&c.ma60[i]<c.ma60[i-5]&&longBlack&&H[i]>=c.ma60[i]*0.99&&O[i]<=c.ma60[i]*1.03&&C[i]<c.ma60[i]) out.push('季線下彎壓力');
   // album8：向下跳空跌破盤整區
@@ -1619,6 +1813,11 @@ function analyze(code,name,bars){
   const lowMA20=lowBreakMA(c,c.ma20),lowMA60=lowBreakMA(c,c.ma60);
   const rev=lowReversal(c),climb=steadyClimb(c),wash=washoutRise(c),three=risingThree(c),sty=starTwoYang(c);
   const bad=dangers(c,tr,div),ef=exitFlags(c,tr);
+  const granSell=granvilleSell(c),asc=ascLineBreak(c);
+  if(asc) ef.ascBreak=true;
+  const two=lowTwoBar(c),island=lowIsland(c),fb=flatBaseBreak(c);
+  const bb=bollinger(c),fib=fibSupport(c),barrier=shadowBarrier(c),surge=surgeCandidate(c),wRes=weeklyResistance(c);
+  if(wRes) ef.weeklyRes=wRes.top;
   const price=C[i],chgPct=c.chg,red=C[i]>O[i];
   const m5=c.ma5[i],m10=c.ma10[i],m20=c.ma20[i],m60=c.ma60[i];
   const K=c.K,D=c.D,kv=K[i],dv=D[i],kp=K[i-1],dp=D[i-1];
@@ -1644,7 +1843,7 @@ function analyze(code,name,bars){
   if(gran.length){score+=1;gran.forEach(g=>sigs.push({t:g.label,c:'tb'}));}
   // 5. 攻擊紅K
   if(atk.attack){
-    score+=1;sigs.push({t:atk.strong?'強勢紅K ≥3.5%':'攻擊紅K ≥2%',c:'tg'});
+    score+=1;sigs.push({t:chgPct>=6.5?'長紅K >6.5%':atk.strong?'強勢紅K ≥3.5%':'攻擊紅K ≥2%',c:'tg'});
     if(atk.fullBody) sigs.push({t:'開低收高',c:'tg'});
   }else if(red&&m5&&price>m5){score+=0.5;sigs.push({t:'紅K站上MA5',c:'ty'});}
   // 6. 突破型態
@@ -1679,6 +1878,11 @@ function analyze(code,name,bars){
   if(climb) good.push('碎步上漲攻擊');
   if(wash) good.push('底部洗盤上攻');
   if(rev) good.push(rev.kdLow?`${rev.type}·KD低檔轉折`:rev.type);
+  if(two) good.push(`低檔${two}`);
+  if(island) good.push('低檔島型反轉');
+  if(fb) good.push(`一字底突破(${fb.N}天)`);
+  // v3：黃金分割拉回支撐，搭配拉回買點或攻擊紅K才算
+  if(fib&&(gran.some(g=>g.n===2||g.n===3)||atk.attack||(sv&&red))) good.push(`黃金分割支撐(拉回${(fib.ratio*100).toFixed(0)}%)`);
   if(sv&&red&&(C[i]>H[i-1]||(m5&&C[i]>m5))) good.push('止跌量後突破');
   // album8 進場位置4：多頭拉回（不破前低與月線）後，收盤突破MA5或前日高點的攻擊紅K
   if(i>=15&&m20&&m5&&ma20Up&&red&&chgPct>=2&&(C[i]>H[i-1]||(C[i-1]<=c.ma5[i-1]&&price>m5))){
@@ -1691,8 +1895,8 @@ function analyze(code,name,bars){
   // album8：均線長期糾結後爆量長紅發散（飆股特徵6）
   if(i>=12&&m5&&m10&&m20&&red&&chgPct>=3&&volR>=2&&price>Math.max(m5,m10,m20)){
     let tight=0;
-    for(let j=i-8;j<i;j++){const a=[c.ma5[j],c.ma10[j],c.ma20[j]];if(a.some(v=>v==null)) continue;if((Math.max(...a)-Math.min(...a))/Math.min(...a)<=0.03) tight++;}
-    if(tight>=6) good.push('均線糾結帶量突破');
+    for(let j=i-10;j<i;j++){const a=[c.ma5[j],c.ma10[j],c.ma20[j]];if(a.some(v=>v==null)) continue;if((Math.max(...a)-Math.min(...a))/Math.min(...a)<=0.03) tight++;}
+    if(tight>=8) good.push('均線糾結帶量突破');
   }
   if(three) good.push('揚升三法');
   if(sty) good.push('一星二陽');
@@ -1700,33 +1904,37 @@ function analyze(code,name,bars){
   good.forEach(t=>sigs.push({t,c:'to'}));
   let bonus=Math.min(1.5,0.5*good.length);
   if(div.bottom.length){bonus+=1;sigs.push({t:`底背離(${div.bottom.join('/')})`,c:'tg'});}
+  // v3：布林通道壓縮後爆量突破上軌 +1.5（不受圖態上限限制）
+  if(bb&&bb.breakout){bonus+=1.5;sigs.push({t:'布林壓縮後突破上軌·主升段發動',c:'tg'});}
+  // v3：飆股預備名單（只標示，不加分）
+  if(surge) sigs.push({t:`🔥 飆股預備(均線差${surge.spread.toFixed(1)}%)`,c:'to'});
   // 買進時避開：高檔出貨量（5日均量2倍以上爆量且長黑、跌破前低或價平量增）。
   // 其他賣出訊號（頂背離、破線、死亡交叉…）不在掃描裡顯示，只用於「庫存診斷」
   let penalty=0;
   if(bad.some(t=>AVOID_BUY.includes(t))){penalty+=2;warns.push('避開：高檔出貨量');}
+  // v3：上方 20 日內爆量上影線 <5%，未突破前暫不買，扣 1.5
+  if(barrier){penalty+=1.5;warns.push(`距爆量上影線高點 ${(+barrier.top).toFixed(2)} 僅 ${barrier.dist.toFixed(1)}%，等突破再買`);}
   // album8 進場守則：不符合時只提醒（不扣分）
   {
     const rg=H[i]-L[i],up=H[i]-Math.max(C[i],O[i]);
     if(red&&rg>0&&up>0.5*rg) warns.push('紅K上影線>1/2，暫不買');
     if(m5&&price>m5&&kv!=null&&kp!=null&&kv<kp) warns.push('突破MA5但KD向下，等K值轉折');
     if(i>=5&&pct(C[i],C[i-5])>10) warns.push('短線累積漲幅>10%，不宜追加');
-    for(let j=Math.max(0,i-30);j<i;j++){
-      const r2=H[j]-L[j];
-      if(c.v20>0&&c.V[j]>=2*c.v20&&r2>0&&(H[j]-Math.max(C[j],O[j]))>=0.5*r2&&H[j]>price){
-        const gap=(H[j]/price-1)*100;
-        if(gap<5){warns.push(`距高檔爆量上影線僅${gap.toFixed(1)}%，等突破再買`);break;}
-      }
-    }
+    if(chgPct<=-2&&volR>=1.5) warns.push('價跌量增，嚴禁做多');
+    if(chgPct>0&&i>=20&&pos60(c)>=0.8&&volR<0.8&&C[i]>=Math.max(...C.slice(i-20,i))) warns.push('價漲量縮（價量背離），高檔不追');
+
   }
   if(meta) warns.push(...meta.warnings);
 
   const total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
   const period=classifyPeriod(c,tr,gran,atk,cons,desc,wb,lowMA60,div,{stopVol:!!sv,turnover:!!hb});
+  // v3：長線三重篩選（日線 4 線多排＋週線 3 線多排；月線條件資料不足未檢查）
+  if(period.includes('長')&&full&&weeklyBull(c)) sigs.push({t:'長線三重確認(日＋週)',c:'tg'});
   const slPct=stopLossPctValue();
   const stop=Math.max(L[i],price*(1-slPct/100));
-  return{code,name,price,chgPct,vol,volEst,volR,m5,m10,m20,m60,bias20:c.bias20,
+  return{code,name,price,open:O[i],chgPct,vol,volEst,volR,m5,m10,m20,m60,bias20:c.bias20,
     dif:difV,dea:deaV,hist:histV,K:kv,D:dv,score:total,sigs,warns,isBull:tr.state==='多頭',
-    lastDate:bars[i].date,meta,period,gran,good,bad,div,ef,trend:tr.state,
+    lastDate:bars[i].date,meta,period,gran,granSell,ma20Slope:ma20Slope(c),good,bad,div,ef,trend:tr.state,
     entry:price,stop,stopPct:(price-stop)/price*100};
 }
 
@@ -1738,11 +1946,17 @@ function exitDiagnosis(r,cost,stopPct){
   const stop=[],reduce=[],note=[];
   if(pnlPct<=-stopPct) stop.push(`虧損 ${pnlPct.toFixed(1)}% 已超過停損線 -${stopPct}%`);
   const ef=r.ef||{};
+  // 葛蘭碧賣點 5–8（庫存專用）：排在前面，確保顯示
+  (r.granSell||[]).forEach(g=>reduce.push(g.label+(g.n===5||g.n===7?'（出場訊號）':g.n===6?'（反彈減碼）':'（過熱減碼）')));
+  const sl=r.ma20Slope||0;
+  note.push(`葛蘭碧觀察：月線${sl>0.15?'上揚':sl<-0.15?'下彎':'走平'}，股價在月線${r.price>=r.m20?'之上':'之下'}，乖離 ${r.bias20.toFixed(1)}%${(r.granSell||[]).length?'':'，未出現賣點'}`);
+  if(ef.ascBreak) reduce.push('跌破上升切線（趨勢轉弱）');
   if(ef.brokeMA5) reduce.push('收盤跌破MA5（短線減碼）');
   if(ef.brokeMA20) reduce.push('收盤跌破MA20（中長線出場）');
   r.bad.forEach(t=>reduce.push(t==='頂背離'?`頂背離(${r.div.top.join('/')})`:t));
   if(ef.blackHalf) reduce.push('黑K跌破前紅K實體1/2（減碼1/2）');
-  if(ef.ma60Down&&ef.brokeMA5) reduce.push('季線向下且跌破MA5，多單先出場');
+  if(ef.ma60Down&&ef.brokeMA5) reduce.push('季線向下且跌破MA5：不論獲利是否達10%，多單先出場');
+  if(ef.weeklyRes&&ef.brokeMA5&&r.price<(r.open??Infinity)) reduce.push(`週線壓力 ${(+ef.weeklyRes).toFixed(2)} 附近且黑K破MA5：週線壓力避險減碼`);
   if(pnlPct>=20&&r.bad.some(t=>t==='高檔長黑吞噬'||t==='高檔大量長黑反轉')) reduce.push('獲利≥20%遇高檔爆量長黑跌破前低：全數停利');
   if(pnlPct>=10&&ef.brokeMA20&&!ef.brokeMA5) reduce.push('獲利≥10%跌破MA20：停利離場');
   if(ef.lowerHigh&&!r.bad.includes('頭頭低')) reduce.push('頭頭低，反彈未過前高');
