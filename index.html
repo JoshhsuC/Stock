@@ -979,6 +979,15 @@ const saMarket={
     }
     return {bars:[],source:null};
   },
+  // 其他指數：手機版只有櫃買指數能用（富果 IX0043，需要金鑰）；美股、韓股的來源不允許瀏覽器直連
+  async world(sym){
+    if(sym!=='TPEX') return {sym,bars:[],source:null,unsupported:'手機版無法取得（資料來源不允許瀏覽器直連）'};
+    if(!saFugleKey()) return {sym,bars:[],source:null,unsupported:'需要富果金鑰'};
+    const d0=new Date();d0.setMonth(d0.getMonth()-4);
+    const d=await saFugle(`/historical/candles/IX0043?from=${d0.toISOString().slice(0,10)}&to=${tpeNow().date}&fields=open,high,low,close&sort=asc`);
+    const bars=(d.data||[]).map(b=>({date:String(b.date).slice(0,10),open:b.open,high:b.high,low:b.low,close:b.close,volume:0}));
+    return {sym,bars,source:bars.length?'富果':null};
+  },
   async adjref(code,from,to){
     if(!saFugleKey()) return null;
     const d=await saFugle(`/historical/candles/${encodeURIComponent(code)}?from=${from}&to=${to}&fields=close&sort=asc&adjusted=true`);
@@ -1018,6 +1027,7 @@ const serverMarket={
   },
   adjref:(code,from,to)=>api(`/api/market/adjref?code=${encodeURIComponent(code)}&from=${from}&to=${to}`),
   index:ym=>api('/api/market/index?ym='+ym),
+  world:sym=>api('/api/market/world?sym='+sym),
   history:null,
 };
 let market=serverMarket;
@@ -1119,6 +1129,7 @@ let marketInfo=null,marketLoading=false;
 async function refreshMarketBanner(force){
   if(marketLoading) return;
   if(marketInfo&&!force&&Date.now()-marketInfo.at<10*60e3){renderMarketBanner(marketInfo.m);return;}
+  if(!market.world) market.world=async sym=>({sym,bars:[],source:null});
   marketLoading=true;
   const box=document.getElementById('marketBanner');
   if(box&&!marketInfo) box.innerHTML='<span style="color:var(--text2)">大盤趨勢載入中...</span>';
@@ -1126,12 +1137,50 @@ async function refreshMarketBanner(force){
     const parts=await Promise.all(monthsBack(4).map(ym=>market.index(ym).catch(()=>({bars:[]}))));
     const bars=parts.flatMap(p=>p.bars||[]).filter((b,i,a)=>a.findIndex(x=>x.date===b.date)===i).sort((a,b)=>a.date<b.date?-1:1);
     const m=analyzeMarket(bars);
-    marketInfo={m,at:Date.now(),source:(parts.find(p=>p.source)||{}).source};
+    marketInfo={m,at:Date.now(),source:(parts.find(p=>p.source)||{}).source,world:null};
+    renderMarketBanner(m);
+    // 其他指數另外載入，不拖慢加權指數的顯示
+    marketInfo.world=await loadWorldIndices();
     renderMarketBanner(m);
   }catch(e){
     console.warn('大盤',e);
     if(box) box.innerHTML='<span style="color:var(--text2)">暫時無法取得大盤資料</span>';
   }finally{marketLoading=false;}
+}
+// 其他指數：櫃買、美股四大（道瓊、標普500、那斯達克、費城半導體）、韓股 KOSPI
+const WORLD_LIST=[['TPEX','櫃買'],['DJI','道瓊'],['SPX','標普500'],['IXIC','那斯達克'],['SOX','費半'],['KOSPI','韓股']];
+async function loadWorldIndices(){
+  const res=await Promise.all(WORLD_LIST.map(async([sym,name])=>{
+    try{
+      const d=await market.world(sym);
+      const m=d.bars&&d.bars.length>=25?analyzeMarket(d.bars):null;
+      return {sym,name,m,source:d.source,note:d.unsupported||(!m?'資料不足':'')};
+    }catch(e){return {sym,name,m:null,note:'無法取得'};}
+  }));
+  return res;
+}
+function worldHtml(list){
+  if(!list) return '<div style="font-size:11px;color:var(--text2);margin-top:6px">櫃買、美股、韓股載入中...</div>';
+  const col=s=>({'多頭':'var(--red)','盤整轉多':'var(--yellow)','盤整':'var(--text2)','空頭':'var(--green)'}[s]||'var(--text2)');
+  const cells=list.map(x=>{
+    if(!x.m) return `<span style="white-space:nowrap"><b>${esc(x.name)}</b> <span style="color:var(--text2)">${esc(x.note)}</span></span>`;
+    const ds=(x.m.date instanceof Date?x.m.date:new Date(x.m.date)).toISOString().slice(5,10).replace('-','/');
+    return `<span style="white-space:nowrap" title="資料至 ${ds}｜來源 ${esc(x.source||'')}"><b>${esc(x.name)}</b> ${x.m.close.toLocaleString(undefined,{maximumFractionDigits:x.m.close<1000?2:0})}
+      <span style="color:${x.m.chg>=0?'var(--red)':'var(--green)'}">${x.m.chg>=0?'+':''}${x.m.chg.toFixed(2)}%</span>
+      <span style="font-weight:700;color:${col(x.m.state)}">${x.m.state}</span></span>`;
+  });
+  const us=list.filter(x=>['DJI','SPX','IXIC','SOX'].includes(x.sym)&&x.m);
+  const usBear=us.filter(x=>x.m.state==='空頭').length,usBull=us.filter(x=>x.m.state==='多頭').length;
+  let note='';
+  if(us.length>=3&&usBear>=3) note='⚠️ 美股多數空頭，留意台股隔日開低與外資賣壓';
+  else if(us.length>=3&&usBull>=3) note='美股多數多頭，國際氣氛偏多';
+  const sox=list.find(x=>x.sym==='SOX'&&x.m);
+  if(sox&&sox.m.state==='空頭') note+=(note?'；':'⚠️ ')+'費半空頭，半導體與電子股保守';
+  const otc=list.find(x=>x.sym==='TPEX'&&x.m);
+  if(otc&&otc.m.state==='空頭') note+=(note?'；':'⚠️ ')+'櫃買空頭，中小型股保守';
+  return `<div style="display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12px;margin-top:8px;padding-top:6px;border-top:1px solid var(--border)">${cells.join('')}</div>
+    ${note?`<div style="font-size:12px;color:var(--yellow);margin-top:4px">${esc(note)}</div>`:''}
+    <div style="font-size:10px;color:var(--text2);margin-top:2px">海外指數只供參考，不改變上方資金比例建議；美股、韓股的「今日」是當地最近一個交易日。</div>`;
 }
 function renderMarketBanner(m){
   const box=document.getElementById('marketBanner');
@@ -1145,7 +1194,8 @@ function renderMarketBanner(m){
     <span style="font-size:16px;font-weight:800;color:${col}">${m.state}</span>
     <span style="font-size:12px">加權 ${m.close.toLocaleString(undefined,{maximumFractionDigits:0})}（${m.chg>=0?'+':''}${m.chg.toFixed(2)}%）｜乖離MA20 ${m.bias20>=0?'+':''}${m.bias20.toFixed(1)}%｜資料至 ${ds}</span>
     <span style="font-size:12px;color:${m.warn?'var(--yellow)':'var(--text2)'}">${advice}</span></div>
-    <div style="font-size:11px;color:var(--text2);margin-top:4px">${m.lines.map(esc).join('<br>')}</div>`;
+    <div style="font-size:11px;color:var(--text2);margin-top:4px">${m.lines.map(esc).join('<br>')}</div>
+    ${worldHtml(marketInfo&&marketInfo.world)}`;
 }
 
 function monthsBack(months){
