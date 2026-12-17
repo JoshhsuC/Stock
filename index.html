@@ -375,14 +375,14 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
     <div class="card-title">💰 資金設定 <span style="font-size:10px;font-weight:400">（存於瀏覽器，不上傳）</span></div>
     <div class="money-grid">
       <div class="money-field">
-        <label>總資產（元）</label>
+        <label>本金（元）</label>
         <input type="number" id="totalAsset" placeholder="e.g. 5000000" oninput="updateMoneySummary()">
-        <div class="hint">個人可運用的總資金</div>
+        <div class="hint">投入股市的本金（用來計算損益%）</div>
       </div>
       <div class="money-field">
         <label>股市投入上限（元）</label>
         <input type="number" id="stockBudget" placeholder="e.g. 2500000" oninput="updateMoneySummary()">
-        <div class="hint">Josh規則：不超過總資產 50%</div>
+        <div class="hint">Josh規則：不超過本金 50%</div>
       </div>
       <div class="money-field">
         <label>帳戶可用資金（元）</label>
@@ -693,8 +693,9 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
   <div class="modal" style="width:900px">
     <h3 class="orange">🖼 上傳圖片更新庫存</h3>
     <p style="font-size:12px;color:var(--text2);margin-bottom:10px;line-height:1.7">
-      上傳券商 App 的庫存截圖，<strong>可一次選多張</strong>，也可以直接按 <strong>Ctrl+V</strong> 貼上截圖。多張圖片的結果會合併，重複的股票只算一次。<br>
-      圖片只在你的瀏覽器內辨識，不會上傳。<strong style="color:var(--orange)">按「覆蓋今日庫存」後，會以下方清單完全取代目前庫存。</strong>
+      上傳券商 App 的庫存截圖，<strong>可一次選多張</strong>，也可以直接按 <strong>Ctrl+V</strong> 貼上截圖。
+      同一檔股票有多筆（例如<strong>現股＋盤中零股</strong>）會自動合併：股數加總、成本取加權平均。不同圖片裡完全相同的列（截圖重疊）只算一次。<br>
+      圖片只在你的瀏覽器內辨識，不會上傳。<strong style="color:var(--orange)">「覆蓋全部庫存」會以下方清單取代目前庫存；整股、零股分開截圖時，可以先覆蓋整股，再選「合併到現有庫存」匯入零股。</strong>
     </p>
     <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px">
       <button class="btn btn-secondary" onclick="document.getElementById('ocrFile').click()">📁 加入圖片</button>
@@ -702,7 +703,14 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <button class="btn btn-secondary" onclick="resetOcr()">↺ 全部清除</button>
       <div class="modal-field" style="width:150px">
         <label>圖片中的數量單位</label>
-        <select id="ocrUnit"><option value="1">股</option><option value="1000">張（×1000）</option></select>
+        <select id="ocrUnit" onchange="renderOcrPreview()"><option value="1">股</option><option value="1000">張（×1000）</option></select>
+      </div>
+      <div class="modal-field" style="width:210px">
+        <label>套用方式</label>
+        <select id="ocrMode" onchange="document.getElementById('ocrApplyBtn').textContent=this.value==='merge'?'合併到現有庫存':'覆蓋今日庫存'">
+          <option value="replace">覆蓋全部庫存</option>
+          <option value="merge">合併到現有庫存（分開匯入整股、零股）</option>
+        </select>
       </div>
       <span id="ocrStatus" style="font-size:12px;color:var(--text2)"></span>
     </div>
@@ -2681,6 +2689,8 @@ function renderPortfolio(){
   const pd=portfolioUpdatedAt?new Date(portfolioUpdatedAt).toLocaleString('zh-TW'):'';
   document.getElementById('portCount').textContent=`共 ${portfolio.length} 筆${pd?'｜庫存更新：'+pd:''}`;
   renderPortStats(portfolio);
+  // 現價改變後，本金損益跟著更新（不觸發儲存資金設定）
+  const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
 }
 
 function renderPortStats(holdings){
@@ -3067,6 +3077,12 @@ function updateMoneySummary(){
   const slPct=parseFloat(document.getElementById('stopLossPct').value)||5;
   const maxLoss=parseFloat(document.getElementById('maxLossPerTrade').value)||0;
   const holdingCost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
+  // 股票現值：有現價用現價，沒有就用成本
+  const holdingValue=portfolio.reduce((a,h)=>a+(h.curPrice>0?h.curPrice:h.cost)*h.qty,0);
+  // 現金要扣掉還沒交割的款項：已買進的股票已算在成本裡，但錢還沒從帳戶扣（賣出則相反）
+  const netCash=settledCash(cash);
+  const realized=holdingCost+netCash-total;        // 已實現損益 ＝（股票成本＋交割後現金）−本金
+  const withUnreal=holdingValue+netCash-total;     // 含未實現損益 ＝（股票現值＋交割後現金）−本金
   const suggestPerTrade=maxLoss>0?(maxLoss/(slPct/100)):0;
   const usageRate=budget>0?(holdingCost/budget)*100:0;
   const cashRate=budget>0?(cash/budget)*100:0;
@@ -3076,7 +3092,15 @@ function updateMoneySummary(){
   const fmt=n=>n>0?'$'+Math.round(n).toLocaleString():'—';
   let html='';
   if(total>0||budget>0||cash>0){
-    html+=`<div class="ms-card"><div class="ml">總資產</div><div class="mv blue">${fmt(total)}</div></div>`;
+    html+=`<div class="ms-card"><div class="ml">本金</div><div class="mv blue">${fmt(total)}</div></div>`;
+    if(total>0){
+      const pnlCard=(label,v,formula)=>`<div class="ms-card"><div class="ml">${label}</div><div class="mv ${v>=0?'ok':'danger'}">${v>=0?'+':'-'}$${Math.round(Math.abs(v)).toLocaleString()}</div>
+        <div style="font-size:11px;margin-top:3px" class="${v>=0?'green':'red'}">${v>=0?'+':''}${(v/total*100).toFixed(2)}%</div>
+        <div style="font-size:10px;color:var(--text2);margin-top:2px">${formula}</div></div>`;
+      const cashNote=netCash!==cash?`<br>現金已扣未交割款：${fmt(cash)} → ${netCash<0?'-':''}$${Math.round(Math.abs(netCash)).toLocaleString()}`:'';
+      html+=pnlCard('已實現損益',realized,'（股票成本＋現金）÷本金'+cashNote);
+      html+=pnlCard('含未實現損益',withUnreal,'（股票現值＋現金）÷本金'+cashNote);
+    }
     html+=`<div class="ms-card"><div class="ml">股市投入上限</div><div class="mv ${budgetClass}">${fmt(budget)}<span style="font-size:10px;margin-left:4px">${budgetVsTotal>0?'('+budgetVsTotal.toFixed(0)+'%)':''}</span></div>
       <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(budgetVsTotal,100)}%;background:${budgetVsTotal>50?'var(--red)':budgetVsTotal>40?'var(--yellow)':'var(--green)'}"></div></div></div>`;
     html+=`<div class="ms-card"><div class="ml">目前持股成本</div><div class="mv">${fmt(holdingCost)}</div>
@@ -3149,6 +3173,11 @@ function settleRows(){
   rows.sort((a,b)=>a.date<b.date?-1:1);
   return rows;
 }
+// 交割後現金：可用資金 ＋ 近 3 日（今天起）應收 − 應付
+function settledCash(cash){
+  const today=tpeNow().date;
+  return (ledger.settle||[]).filter(r=>r.date>=today).reduce((a,r)=>a+(+r.recv||0)-(+r.pay||0),cash);
+}
 // 逐日累計：餘額 = 可用資金 + 累計(應收 − 應付)；餘額 < 0 就是交割款不足
 function computeSettle(rows,cash){
   let bal=cash;
@@ -3168,7 +3197,9 @@ function renderSettle(){
   box.querySelectorAll('input[data-si]').forEach(el=>el.addEventListener('change',()=>{
     const r=ledger.settle[+el.dataset.si];
     r[el.dataset.sk]=el.dataset.sk==='date'?el.value:Math.max(0,parseFloat(el.value)||0);
-    if(el.dataset.sk==='date') renderSettle(); else updateSettleWarn();
+    if(el.dataset.sk==='date') renderSettle();
+    // 交割款改了，本金損益的現金跟著改（不觸發儲存資金設定）
+    const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
     saveLedger();
   }));
   updateSettleWarn();
@@ -3202,7 +3233,7 @@ function recordSnapshot(manual,prices,date){
   const value=priced.reduce((a,x)=>a+x.p*x.h.qty,0)+portfolio.filter(h=>!priced.some(x=>x.h===h)).reduce((a,h)=>a+h.cost*h.qty,0);
   const d=date||portfolio.map(h=>h.priceDate).filter(Boolean).sort().pop()||tpeNow().date;
   const e={date:d,cost:Math.round(cost),value:Math.round(value),pnl:Math.round(value-cost),pnlPct:cost>0?Math.round((value-cost)/cost*10000)/100:0,
-    cash:parseFloat(document.getElementById('availableCash')?.value)||0,n:portfolio.length,intraday:portfolio.some(h=>h.priceIntraday),at:new Date().toISOString()};
+    cash:settledCash(parseFloat(document.getElementById('availableCash')?.value)||0),n:portfolio.length,intraday:portfolio.some(h=>h.priceIntraday),at:new Date().toISOString()};
   ledger.history=ledger.history.filter(x=>x.date!==d).concat([e]).sort((a,b)=>a.date<b.date?-1:1).slice(-2000);
   saveLedger();renderHistory();
   if(manual) document.getElementById('histInfo').textContent=`已記錄 ${d}：損益 ${moneyFmt(e.pnl)}（${e.pnlPct}%）`;
@@ -3298,6 +3329,17 @@ function portfolioXlsxSheets(){
     hold.push([h.code,h.name,h.qty,h.cost,cur??'',Math.round(cost),val!=null?Math.round(val):'',val!=null?Math.round(val-cost):'',val!=null?r2((val-cost)/cost*100):'',h.priceDate||'',h.note||'']);
   });
   const tc=portfolio.reduce((a,h)=>a+h.cost*h.qty,0),tv=portfolio.reduce((a,h)=>a+(h.curPrice!=null?h.curPrice:h.cost)*h.qty,0);
+  const principal=parseFloat(document.getElementById('totalAsset')?.value)||0,cashRaw=parseFloat(document.getElementById('availableCash')?.value)||0;
+  const cash0=settledCash(cashRaw);
+  if(principal>0){
+    const re=tc+cash0-principal,un=tv+cash0-principal;
+    hold.push([]);
+    hold.push(['本金','','','','','','','','','','',]);hold[hold.length-1][5]=Math.round(principal);
+    hold.push(['帳戶可用資金','','','','','','','','','','']);hold[hold.length-1][5]=Math.round(cashRaw);
+    hold.push(['交割後現金','可用資金＋近3日應收−應付','','','','','','','','','']);hold[hold.length-1][5]=Math.round(cash0);
+    hold.push(['已實現損益','（股票成本＋現金）−本金','','','','','',Math.round(re),r2(re/principal*100),'','']);
+    hold.push(['含未實現損益','（股票現值＋現金）−本金','','','','','',Math.round(un),r2(un/principal*100),'','']);
+  }
   hold.push([]);hold.push(['合計','','','','',Math.round(tc),Math.round(tv),Math.round(tv-tc),tc>0?r2((tv-tc)/tc*100):'','','']);
   const hist=[['日期','持股數','總成本','市值','未實現損益','損益%','可用資金','盤中']];
   ledger.history.forEach(x=>hist.push([x.date,x.n,x.cost,x.value,x.pnl,x.pnlPct,x.cash||'',x.intraday?'是':'']));
@@ -3653,9 +3695,10 @@ async function processOcrImages(files){
         if(good>=3&&best.every(r=>r.code)) break;
       }
       raw.value+=`===== ${curLabel} =====\n${bestText}\n`;
-      // 合併：同一支股票在多張圖出現（截圖重疊）只保留第一次
+      // 截圖重疊：「不同圖片」裡代號、股數、成本都一樣才算重複。
+      // 同一檔股票的不同批次（例如現股＋盤中零股）都保留，套用時再合併
       for(const r of best){
-        if(r.code&&ocrRows.some(x=>x.code===r.code)){dup++;continue;}
+        if(r.code&&ocrRows.some(x=>x.img!==r.img&&x.code===r.code&&Math.abs((x.qty||0)-(r.qty||0))<1e-9&&Math.abs((x.cost||0)-(r.cost||0))<1e-6)){dup++;continue;}
         ocrRows.push(r);added++;
       }
       setupOcrCols();renderOcrPreview();
@@ -3699,15 +3742,47 @@ function renderOcrPreview(){
       <td style="font-size:11px;color:var(--text2);white-space:normal;max-width:260px">${(r.nums||[]).map((t,k)=>`<span style="${k===r.qi&&!r.edited?'color:var(--blue);font-weight:700':k===r.ci&&!r.edited?'color:var(--yellow);font-weight:700':''}">${esc(t)}</span>`).join(' · ')}</td>
       <td><button class="btn btn-warn" style="padding:3px 8px;font-size:11px" onclick="ocrRows.splice(${i},1);renderOcrPreview()">✕</button></td>
     </tr>`;}).join('')+`</tbody></table>
-    <div style="font-size:11px;color:var(--text2);margin-top:6px">「辨識到的數字」中<span style="color:var(--blue);font-weight:700">藍色</span>＝數量、<span style="color:var(--yellow);font-weight:700">黃色</span>＝成本價。紅底的列資料不完整，套用時會略過。</div>`;
+    <div style="font-size:11px;color:var(--text2);margin-top:6px">「辨識到的數字」中<span style="color:var(--blue);font-weight:700">藍色</span>＝數量、<span style="color:var(--yellow);font-weight:700">黃色</span>＝成本價。紅底的列資料不完整，套用時會略過。</div>`+
+    ocrMergeSummary();
+}
+// 預覽：同代號有多筆（現股＋零股）時，列出合併後的股數與加權平均成本
+function ocrMergeSummary(){
+  const unit=parseInt(document.getElementById('ocrUnit')?.value)||1;
+  const ok=ocrRows.filter(r=>r.code&&r.qty>0&&r.cost>0);
+  const groups=mergeLots(ok.map(r=>({code:r.code,name:r.name,qty:Math.round(r.qty*unit),cost:r.cost}))).filter(g=>g.lots>1);
+  if(!groups.length) return '';
+  return `<div style="margin-top:8px;padding:8px 10px;background:var(--bg3);border-radius:6px;font-size:12px">🔗 同代號會合併（股數加總、成本＝總成本÷總股數）：<br>${
+    groups.map(g=>{
+      const parts=ok.filter(r=>r.code===g.code).map(r=>`${Math.round(r.qty*unit).toLocaleString()} 股 @ ${r.cost}`).join(' ＋ ');
+      return `<b>${esc(g.code)} ${esc(g.name)}</b>：${parts} ＝ <b>${g.qty.toLocaleString()} 股 @ ${g.cost}</b>`;
+    }).join('<br>')}</div>`;
 }
 
+// 同代號合併：股數加總，成本取加權平均（總成本 ÷ 總股數）
+function mergeLots(list){
+  const m=new Map();
+  for(const r of list){
+    const k=String(r.code).trim().toUpperCase();if(!k) continue;
+    const g=m.get(k)||{code:k,name:r.name||k,qty:0,amt:0,lots:0,note:r.note||'',curPrice:r.curPrice??null};
+    g.qty+=r.qty;g.amt+=r.qty*r.cost;g.lots++;
+    if((!g.name||g.name===k)&&r.name) g.name=r.name;
+    m.set(k,g);
+  }
+  return [...m.values()].map(g=>({code:g.code,name:g.name,qty:g.qty,cost:g.qty>0?Math.round(g.amt/g.qty*100)/100:0,
+    note:g.lots>1?(g.note?g.note+'；':'')+`合併 ${g.lots} 筆`:g.note,curPrice:g.curPrice,lots:g.lots}));
+}
 function applyOcrHoldings(){
   const unit=parseInt(document.getElementById('ocrUnit').value)||1;
-  const rows=ocrRows.filter(r=>r.code&&r.qty>0&&r.cost>0);
+  const mode=document.getElementById('ocrMode').value;
+  const rows=ocrRows.filter(r=>r.code&&r.qty>0&&r.cost>0).map(r=>({code:r.code,name:r.name||r.code,qty:Math.round(r.qty*unit),cost:r.cost}));
   if(!rows.length){alert('沒有有效資料（代號、數量、成本價需完整）');return;}
-  if(!confirm(`將以這 ${rows.length} 筆覆蓋目前全部庫存（${portfolio.length} 筆），確定嗎？`)) return;
-  portfolio=rows.map(r=>({code:r.code,name:r.name||r.code,qty:Math.round(r.qty*unit),cost:r.cost,note:'',curPrice:null}));
+  const incoming=mergeLots(rows);
+  const msg=mode==='merge'
+    ?`將這 ${rows.length} 筆加到目前庫存（${portfolio.length} 筆），同代號的股數加總、成本取加權平均。\n請確認這批沒有和現有庫存重複（例如同一張截圖匯入兩次），確定嗎？`
+    :`將以這 ${incoming.length} 檔（原始 ${rows.length} 筆，同代號已合併）覆蓋目前全部庫存（${portfolio.length} 筆），確定嗎？`;
+  if(!confirm(msg)) return;
+  const base=mode==='merge'?portfolio.map(h=>({code:h.code,name:h.name,qty:h.qty,cost:h.cost,note:h.note,curPrice:h.curPrice})):[];
+  portfolio=mergeLots([...base,...incoming]).map(({lots,...h})=>({...h,curPrice:mode==='merge'?h.curPrice:null}));
   savePortfolio();
   closeModal('imageModal');
   renderPortfolio();
@@ -3834,7 +3909,7 @@ async function adminView(id){
         <td>${p??'—'}</td><td class="${c}">${pnl!=null?(pnl>=0?'+':'')+(pnl/cost*100).toFixed(1)+'%':'—'}</td>
         <td class="${c}">${pnl!=null?(pnl>=0?'+':'')+Math.round(pnl).toLocaleString():'—'}</td><td>${mkt!=null?Math.round(mkt).toLocaleString():'—'}</td></tr>`;
     }).join('');
-    const money=MONEY_FIELDS.map(k=>({totalAsset:'總資產',stockBudget:'股市上限',availableCash:'可用資金',stopLossPct:'停損%',maxLossPerTrade:'單筆最大虧損'}[k]+'：'+(s[k]?esc(s[k]):'—'))).join('　');
+    const money=MONEY_FIELDS.map(k=>({totalAsset:'本金',stockBudget:'股市上限',availableCash:'可用資金',stopLossPct:'停損%',maxLossPerTrade:'單筆最大虧損'}[k]+'：'+(s[k]?esc(s[k]):'—'))).join('　');
     document.getElementById('adminDetail').innerHTML=`
       <div class="tbl-head"><h2>👤 ${esc(d.user.username)} 的庫存</h2>
         <span style="font-size:12px;color:var(--text2)">庫存更新：${fmtTime(d.portfolio.updatedAt)}｜總成本 $${Math.round(tc).toLocaleString()}｜總市值 ${tm?'$'+Math.round(tm).toLocaleString():'—'}</span></div>
