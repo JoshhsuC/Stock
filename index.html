@@ -258,7 +258,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <select id="listType" onchange="onListChange()">
         <option value="custom">自訂股票代碼</option>
         <option value="holdings">我的庫存股</option>
-        <option value="twse_all">全上市股票（約1000支）</option>
+        <option value="twse_all">全上市櫃＋ETF（約2400支）</option>
         <option value="watchlist">科技熱門股（20支）</option>
       </select>
     </div>
@@ -1095,7 +1095,7 @@ const saMarket={
   async prices(){
     if(saPricesCache&&saPricesCache.exp>Date.now()) return saPricesCache.value;
     const prices={};
-    const d=await directJson('https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&type=ALLBUT0999');
+    const d=await directJson('https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&type=ALL');
     const date=ymdIso(d.date||(d.params&&d.params.date));
     for(const t of (d.tables||[])){
       if(!t.fields||!t.data||String(t.fields[0]).trim()!=='證券代號') continue;
@@ -1108,6 +1108,20 @@ const saMarket={
           vol:numS(r[2])/1000,chg:(String(r[9]||'').includes('-')?-1:String(r[9]||'').includes('+')?1:0)*(numS(r[10])||0)};
       });
     }
+    // [2026-12-18 Muse 修改] 嘗試直連櫃買中心補上櫃（含上櫃 ETF）行情；
+    // 瀏覽器可能因 CORS 擋下，失敗就維持原行為（伺服器版由後端 listedStocks 補齊，不受影響）。
+    try{
+      const td=await directJson('https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?type=EW&response=json');
+      const tt=(td.tables||[])[0];
+      if(tt&&Array.isArray(tt.data)){
+        const fi=n=>(tt.fields||[]).findIndex(f=>String(f).trim()===n);
+        const ci=fi('收盤'),vi=fi('成交股數'),gi=fi('漲跌');
+        tt.data.forEach(r=>{
+          const c=String(r[0]).trim(),pr=numS(r[ci>=0?ci:2]);
+          if(pr>0&&!prices[c]){prices[c]={price:pr,name:String(r[1]).trim(),market:'tpex',source:'櫃買中心',date:null,vol:numS(r[vi>=0?vi:7])/1000,chg:numS(r[gi>=0?gi:3])||0};saMarketOf[c]='tpex';}
+        });
+      }
+    }catch(e){console.warn('櫃買清單（單機版可能被 CORS 擋下）',e);}
     // 有富果金鑰時，補上上櫃股票名稱
     if(saFugleKey()){
       try{
@@ -1121,9 +1135,9 @@ const saMarket={
   },
   async listed(){
     const {prices}=await this.prices();
-    return Object.entries(prices).filter(([,v])=>v.market==='twse'&&v.price>0).map(([code,v])=>{
+    return Object.entries(prices).filter(([,v])=>v.price>0).map(([code,v])=>{ // [2026-12-18 Muse] 上市＋上櫃都進掃描名單
       const prev=v.price-v.chg;
-      return {code,name:v.name,close:v.price,vol:v.vol,chgPct:prev>0?v.chg/prev*100:0};
+      return {code,name:v.name,close:v.price,vol:v.vol,chgPct:prev>0?v.chg/prev*100:0,market:v.market};
     });
   },
   async month(code,ym){
@@ -1596,7 +1610,7 @@ async function fetchStockHistory(code,months=6,opt={}){
 async function fetchAllStocks(minVol=1000){
   try{
     const list=await market.listed();
-    return list.filter(s=>s.close>0&&s.vol>=minVol&&/^\d{4}$/.test(s.code));
+    return list.filter(s=>s.close>0&&s.vol>=minVol&&/^([1-9]\d{3}|00\d{2,4}[A-Z]?)$/.test(s.code)); // [2026-12-18 Muse] 普通股＋ETF，排除權證/ETN
   }catch(e){console.error(e);return [];}
 }
 // 股票名稱對照（科技熱門股、自訂代碼也能顯示名稱）
@@ -1749,31 +1763,56 @@ function trendState(c,lookback){
 }
 
 // ---- 第三階段：葛蘭碧買點 1–4 ----
-function granville(c){
-  const {i,C,O,H,L,ma20}=c,out=[];
-  const m=ma20[i];
-  if(i<12||m==null||ma20[i-5]==null) return out;
+// [2026-12-18 Muse 修改] 葛蘭碧買點泛化：maKey='ma20' 月線（原版）、'ma5' 5日線（Josh 新增）。
+// 5日線版標籤加「(5日)」；買點4 負乖離門檻月線 -15%、5日線 -8%（短線乖離不會到 -15%）。
+function granville(c,maKey='ma20'){
+  const {i,C,O,H,L}=c,out=[],ma=c[maKey],is5=maKey==='ma5';
+  const m=ma[i],tag=is5?'(5日)':'',line=is5?'5日線':'月線';
+  if(i<12||m==null||ma[i-5]==null) return out;
   const red=C[i]>O[i];
-  const slope5=(m-ma20[i-5])/ma20[i-5]*100;                 // 月線近 5 日變化 %
-  const up=slope5>0.15,flatOrUp=slope5>-0.3&&m>=ma20[i-1]*0.9995;
-  // 買點1：均線由降轉平／上揚，股價由下往上突破
-  let below=0;for(let j=i-8;j<i-1;j++) if(ma20[j]!=null&&C[j]<ma20[j]) below++;
-  const crossed=C[i]>m&&(C[i-1]<=ma20[i-1]||(C[i-2]<=ma20[i-2]&&C[i-1]>ma20[i-1]));
-  if(crossed&&flatOrUp&&below>=3&&red) out.push({n:1,label:'買點1 突破月線'});
+  const slope5=(m-ma[i-5])/ma[i-5]*100;                 // 均線近 5 日變化 %
+  const up=slope5>0.15,flatOrUp=slope5>-0.3&&m>=ma[i-1]*0.9995;
+  // 買點1：均線由降轉平／上揚，股價由下往上突破（只認當天穿越，觸發日才準）
+  let below=0;for(let j=i-8;j<i-1;j++) if(ma[j]!=null&&C[j]<ma[j]) below++;
+  const crossed=C[i]>m&&C[i-1]<=ma[i-1];
+  if(crossed&&flatOrUp&&below>=3&&red) out.push({n:1,label:`買點1${tag} 突破${line}`});
   // 買點2：均線上揚，股價回檔到均線附近、收盤不破，再收紅反彈
   if(up&&C[i]>m&&red&&C[i]>C[i-1]){
     let touch=false,broke=false;
-    for(let j=i-5;j<i;j++){if(j<0||ma20[j]==null) continue;if(L[j]<=ma20[j]*1.015) touch=true;if(C[j]<ma20[j]) broke=true;}
-    if(touch&&!broke) out.push({n:2,label:'買點2 拉回月線'});
+    for(let j=i-5;j<i;j++){if(j<0||ma[j]==null) continue;if(L[j]<=ma[j]*1.015) touch=true;if(C[j]<ma[j]) broke=true;}
+    if(touch&&!broke) out.push({n:2,label:`買點2${tag} 拉回${line}`});
   }
   // 買點3：均線上揚，收盤假跌破後 1–3 天內以紅K站回
   if(up&&C[i]>m&&red&&!out.length){
-    let fake=false;for(let j=i-3;j<i;j++) if(j>=0&&ma20[j]!=null&&C[j]<ma20[j]) fake=true;
-    if(fake) out.push({n:3,label:'買點3 假跌破站回'});
+    let fake=false;for(let j=i-3;j<i;j++) if(j>=0&&ma[j]!=null&&C[j]<ma[j]) fake=true;
+    if(fake) out.push({n:3,label:`買點3${tag} 假跌破站回`});
   }
-  // 買點4：負乖離過大（≤-15%）＋低檔爆量紅K止跌
-  if(c.bias20<=-15&&red&&c.body>=2&&c.volR20>=1.5) out.push({n:4,label:'買點4 負乖離反彈'});
+  // 買點4：負乖離過大＋低檔爆量紅K止跌（乖離跟該條均線比）
+  const bias=m?(C[i]-m)/m*100:0;
+  if(bias<=(is5?-8:-15)&&red&&c.body>=2&&c.volR20>=1.5) out.push({n:4,label:`買點4${tag} 負乖離反彈`});
   return out;
+}
+
+// [2026-12-18 Muse 修改] Josh 要求：買點要標明是幾天前觸發的，不隱藏、標 N 天前。
+// granville() 本身只判斷「某一天」是否觸發；這裡往回逐日檢查最近 10 天，
+// 每種買點只留最近一次，label 加上（今日）/（N天前），age 欄位給畫面標示用。
+function granvilleRecent(c,maxAge=10,maKey='ma20'){ // [2026-12-18 Muse] Josh 改：不隱藏，標 N 天前（往回找10日）
+  const out=[],seen=new Set();
+  for(let age=0;age<=maxAge;age++){
+    const j=c.i-age; if(j<12) break;
+    // 把判斷日移到 j，bias/body/量比等當日欄位要跟著重算
+    const avg=(a,from,to)=>{let s=0,n=0;for(let k=Math.max(0,from);k<=to;k++){s+=a[k];n++;}return n?s/n:0;};
+    const v20=avg(c.V,j-20,j-1),m20=c.ma20[j];
+    const cj={...c,i:j,volT:c.V[j],v20,volR20:v20>0?c.V[j]/v20:1,
+      chg:j>0?pct(c.C[j],c.C[j-1]):0,body:c.O[j]?pct(c.C[j],c.O[j]):0,
+      bias20:m20?(c.C[j]-m20)/m20*100:0};
+    for(const g of granville(cj,maKey)){
+      if(seen.has(g.n)) continue;
+      seen.add(g.n);
+      out.push({...g,age,label:g.label+(age===0?'（今日）':`（${age}天前）`)});
+    }
+  }
+  return out.sort((a,b)=>a.n-b.n);
 }
 
 // ---- 葛蘭碧賣點 5–8（只用於庫存診斷）----
@@ -1847,7 +1886,7 @@ function descLineBreak(c){
     const a=hi[k-1],b=hi[k];
     if(H[b]<H[a]&&b-a>=3){
       const slope=(H[b]-H[a])/(b-a),lineAt=j=>H[b]+slope*(j-b);
-      return (C[i]>lineAt(i)&&C[i-1]<=lineAt(i-1)*1.002)?{line:lineAt(i)}:null;
+      return (C[i]>lineAt(i)&&C[i-1]<=lineAt(i-1))?{line:lineAt(i)}:null; // [2026-12-18 Muse] 只認今天突破
     }
   }
   return null;
@@ -1860,7 +1899,7 @@ function breakHeavyBar(c){
     if(v20>0&&V[j]>=2*v20&&Math.abs(pct(C[j],O[j]))>=2&&(!best||H[j]>best.high)) best={j,high:H[j],black:C[j]<O[j]};
   }
   if(!best) return null;
-  for(let k=i-2;k<=i;k++) if(k>best.j&&C[k]>O[k]&&C[k]>best.high) return {at:k,high:best.high,black:best.black};
+  for(let k=i;k>=Math.max(1,i-10);k--) if(k>best.j&&C[k]>O[k]&&C[k]>best.high) return {at:k,high:best.high,black:best.black}; // [2026-12-18 Muse] 不隱藏，往回找10日、取最近突破日標天數
   return null;
 }
 // 止跌量（v3）：拉回時量縮到 5 日均量一半以下，且股價不再創新低、不破月線
@@ -1889,7 +1928,7 @@ function lowTwoBar(c){
 // 低檔島型反轉（album5/8）：向下跳空後底部盤整，再向上跳空，島在缺口之間
 function lowIsland(c){
   const {i,H,L,C,O}=c;
-  for(let g2=i;g2>=Math.max(3,i-9);g2--){
+  for(let g2=i;g2>=Math.max(3,i-10);g2--){ // [2026-12-18 Muse] 往回找10日標天數
     if(!(L[g2]>H[g2-1]*1.002)) continue;
     for(let g1=g2-2;g1>=Math.max(1,g2-20);g1--){
       if(H[g1]<L[g1-1]*0.998){
@@ -2032,15 +2071,42 @@ function lowBreakMA(c,ma){
   return below>=6&&C[i]>ma[i]&&C[i-1]<=ma[i-1]&&C[i]>O[i]&&c.chg>=2&&c.volR>=1.5;   // 低檔帶量大紅K站上
 }
 function wBottom(c){
-  const {i,L,H,C,O}=c,s=Math.max(0,c.n-55);
-  const lo=pivotsOf(L.slice(s),3,'low').map(x=>x+s);
+  const {i,L,H,C,O}=c,s=Math.max(0,i-54); // [2026-12-18 Muse] 以判斷日 i 為準，往回標天數時才不會看到未來K線
+  const lo=pivotsOf(L.slice(s),3,'low').map(x=>x+s).filter(x=>x<=i-3);
   if(lo.length<2) return null;
   const b=lo[lo.length-1],a=lo[lo.length-2];
   if(b-a<6||b-a>40||i-b>25||Math.abs(L[b]-L[a])/L[a]>0.04) return null;
   let neck=-Infinity;for(let j=a;j<=b;j++) neck=Math.max(neck,H[j]);
-  if(!(C[i]>neck&&C[i]>O[i]&&(C[i-1]<=neck||C[i-2]<=neck))) return null;
+  if(!(C[i]>neck&&C[i]>O[i]&&C[i-1]<=neck)) return null; // 突破頸線只認判斷當天，觸發日由 wBottomRecent 往回找
   const div=[['KD',c.K,2],['MACD',c.hist,0],['RSI',c.rsi,1]].filter(([,arr,m])=>arr[a]!=null&&arr[b]!=null&&arr[b]>arr[a]+m).map(x=>x[0]);
   return {neck,a,b,div};
+}
+// [2026-12-18 Muse 修改(5)] Josh 修正：符合訊號不隱藏，改標 N 天前（跟買點同一原則，往回找 10 個交易日）。
+// 突破盤整區／突破下降切線／W底突破原本只認今天，昨天觸發就消失；改為往回找最近一次觸發日並帶 age。
+const ageTag=age=>age===0?'(今日)':`(${age}天前)`;
+function consBreakRecent(c,maxAge=10){
+  for(let age=0;age<=maxAge;age++){
+    const j=c.i-age; if(j<4) break;
+    const cons=consolidation({...c,i:j});
+    if(cons&&c.C[j]>cons.hi&&c.C[j-1]<=cons.hi&&c.C[j]>c.O[j]&&pct(c.C[j],c.C[j-1])>=1.5) return {...cons,age};
+  }
+  return null;
+}
+function descBreakRecent(c,maxAge=10){
+  for(let age=0;age<=maxAge;age++){
+    const j=c.i-age; if(j<4) break;
+    const d=descLineBreak({...c,i:j});
+    if(d) return {...d,age};
+  }
+  return null;
+}
+function wBottomRecent(c,maxAge=10){
+  for(let age=0;age<=maxAge;age++){
+    const j=c.i-age; if(j<4) break;
+    const wb=wBottom({...c,i:j});
+    if(wb) return {...wb,age};
+  }
+  return null;
 }
 function steadyClimb(c){                                   // 碎步上漲後爆量長紅
   const {i,C,O,ma20}=c;
@@ -2220,8 +2286,8 @@ function analyze(code,name,bars){
   if(!bars||bars.length<30) return null;
   const c=ctxOf(bars),{i,C,O,H,L}=c;
   const meta=bars.meta||null;
-  const tr=trendState(c,60),gran=granville(c),atk=attackK(c),cons=consolidation(c),desc=descLineBreak(c),div=divergence(c);
-  const hb=breakHeavyBar(c),sv=stopVolume(c),gap=gapUp(c),wb=wBottom(c);
+  const tr=trendState(c,60),gran=granvilleRecent(c),gran5=granvilleRecent(c,10,'ma5'),atk=attackK(c),cons=consolidation(c),desc=descBreakRecent(c),consBrk=consBreakRecent(c),div=divergence(c); // [2026-12-18 Muse] 突破訊號標天數、不隱藏
+  const hb=breakHeavyBar(c),sv=stopVolume(c),gap=gapUp(c),wb=wBottomRecent(c);
   const lowMA20=lowBreakMA(c,c.ma20),lowMA60=lowBreakMA(c,c.ma60);
   const rev=lowReversal(c),climb=steadyClimb(c),wash=washoutRise(c),three=risingThree(c),sty=starTwoYang(c);
   const bad=dangers(c,tr,div),ef=exitFlags(c,tr);
@@ -2251,22 +2317,24 @@ function analyze(code,name,bars){
   if(m20&&price>m20&&ma20Up){score+=1;sigs.push({t:'站上月線·向上',c:'tg'});}
   else if(m20&&price>m20){score+=0.5;sigs.push({t:'站上MA20',c:'ty'});warns.push('MA20未向上');}
   else{if(m20) warns.push('跌破月線');if(!ma20Up) warns.push('MA20未向上');}
-  // 4. 葛蘭碧買點
-  if(gran.length){score+=1;gran.forEach(g=>sigs.push({t:g.label,c:'tb'}));}
+  // 4. 葛蘭碧買點（月線＋5日線，評分只給一次；[2026-12-18 Muse] Josh 決定：只有今日觸發才給分，舊的只標示）
+  if(gran.some(g=>g.age===0)||gran5.some(g=>g.age===0)) score+=1;
+  gran.forEach(g=>sigs.push({t:g.label,c:'tb'}));gran5.forEach(g=>sigs.push({t:g.label,c:'tb'}));
   // 5. 攻擊紅K
   if(atk.attack){
     score+=1;sigs.push({t:chgPct>=6.5?'長紅K >6.5%':atk.strong?'強勢紅K ≥3.5%':'攻擊紅K ≥2%',c:'tg'});
     if(atk.fullBody) sigs.push({t:'開低收高',c:'tg'});
   }else if(red&&m5&&price>m5){score+=0.5;sigs.push({t:'紅K站上MA5',c:'ty'});}
   // 6. 突破型態
-  const brk=[];
-  if(cons&&price>cons.hi&&red&&chgPct>=1.5) brk.push(`突破盤整區(${cons.N}天)`);
-  if(desc) brk.push('突破下降切線');
-  if(hb) brk.push(hb.black?'突破大量黑K(換手量)':'換手量·突破大量K');
-  if(gap) brk.push('缺口之上續漲');
-  if(brk.length){score+=1;brk.forEach(t=>sigs.push({t,c:'to'}));}
+  const brk=[];let brkToday=false; // [2026-12-18 Muse] 只有今日突破才給分，舊的只標示
+  if(consBrk){brk.push(`突破盤整區(${consBrk.N}天)`+ageTag(consBrk.age));if(consBrk.age===0)brkToday=true;}
+  if(desc){brk.push('突破下降切線'+ageTag(desc.age));if(desc.age===0)brkToday=true;}
+  if(hb){brk.push((hb.black?'突破大量黑K(換手量)':'換手量·突破大量K')+(hb.at<i?`(${i-hb.at}天前)`:'(今日)'));if(hb.at===i)brkToday=true;}
+  if(gap){brk.push('缺口之上續漲');brkToday=true;}
+  if(brkToday) score+=1;
+  brk.forEach(t=>sigs.push({t,c:'to'}));
   // 7. 量能（v3）：進貨量＝5日均量2倍以上；攻擊量＝1.2倍以上且配合突破（盤整區／前高／下降切線）才算滿分
-  const breakout=atk.attack||brk.length>0;
+  const breakout=atk.attack||brkToday; // 量能滿分也要今日突破配合
   if(volR>=2){score+=1;sigs.push({t:`進貨量×${volR.toFixed(1)}`,c:'tp'});}
   else if(volR>=1.2){score+=breakout?1:0.5;sigs.push({t:`攻擊量×${volR.toFixed(1)}`,c:'tp'});}
   // 8. KD／MACD
@@ -2281,40 +2349,41 @@ function analyze(code,name,bars){
   else warns.push('MACD弱');
 
   // 加分：贏家圖態與底背離
-  const good=[];
-  if(wb) good.push(wb.div.length?`W底突破·底背離(${wb.div.join('/')})`:'W底突破');
-  if(lowMA20) good.push('低檔站上月線');
-  if(lowMA60) good.push('低檔站上季線');
-  if(gran.some(g=>g.n===2)&&tr.state==='多頭') good.push('多頭拉回回貼月線');
-  if(desc&&m20&&price>m20) good.push('ABC修正突破');
-  if(climb) good.push('碎步上漲攻擊');
-  if(wash) good.push('底部洗盤上攻');
-  if(rev) good.push(rev.kdLow?`${rev.type}·KD低檔轉折`:rev.type);
-  if(two) good.push(`低檔${two}`);
-  if(island) good.push('低檔島型反轉');
-  if(fb) good.push(`一字底突破(${fb.N}天)`);
+  const good=[];let goodToday=0;const pushGood=(t,today=true)=>{good.push(t);if(today)goodToday++;}; // [2026-12-18 Muse] 加分只算今日觸發
+  if(wb) pushGood((wb.div.length?`W底突破·底背離(${wb.div.join('/')})`:'W底突破')+ageTag(wb.age),wb.age===0);
+  if(lowMA20) pushGood('低檔站上月線');
+  if(lowMA60) pushGood('低檔站上季線');
+  if(gran.some(g=>g.n===2)&&tr.state==='多頭') pushGood('多頭拉回回貼月線',gran.some(g=>g.n===2&&g.age===0));
+  if(desc&&m20&&price>m20) pushGood('ABC修正突破'+ageTag(desc.age),desc.age===0);
+  if(climb) pushGood('碎步上漲攻擊');
+  if(wash) pushGood('底部洗盤上攻');
+  if(rev) pushGood(rev.kdLow?`${rev.type}·KD低檔轉折`:rev.type);
+  if(two) pushGood(`低檔${two}`);
+  if(island) pushGood('低檔島型反轉'+(i-island.g2?`(${i-island.g2}天前)`:'(今日)'),island.g2===i); // 不隱藏，標天數；今日跳空才給分
+  if(fb) pushGood(`一字底突破(${fb.N}天)`);
   // v3：黃金分割拉回支撐，搭配拉回買點或攻擊紅K才算
-  if(fib&&(gran.some(g=>g.n===2||g.n===3)||atk.attack||(sv&&red))) good.push(`黃金分割支撐(拉回${(fib.ratio*100).toFixed(0)}%)`);
-  if(sv&&red&&(C[i]>H[i-1]||(m5&&C[i]>m5))) good.push('止跌量後突破');
+  if(fib&&(gran.some(g=>g.n===2||g.n===3)||atk.attack||(sv&&red))) pushGood(`黃金分割支撐(拉回${(fib.ratio*100).toFixed(0)}%)`);
+  if(sv&&red&&(C[i]>H[i-1]||(m5&&C[i]>m5))) pushGood('止跌量後突破');
   // album8 進場位置4：多頭拉回（不破前低與月線）後，收盤突破MA5或前日高點的攻擊紅K
+  // [2026-12-18 Muse] Josh 先要求改5日線、隨即改回原本月線判斷，維持原版。
   if(i>=15&&m20&&m5&&ma20Up&&red&&chgPct>=2&&(C[i]>H[i-1]||(C[i-1]<=c.ma5[i-1]&&price>m5))){
     let hi=-Infinity,lo=Infinity,okMA=true;
     for(let j=i-10;j<i;j++){hi=Math.max(hi,H[j]);lo=Math.min(lo,L[j]);if(c.ma20[j]!=null&&C[j]<c.ma20[j]) okMA=false;}
     let prevLow=Infinity;for(let j=i-25;j<i-10;j++) if(j>=0) prevLow=Math.min(prevLow,L[j]);
     const pulled=(hi-lo)/hi>=0.03&&C[i-1]<hi*0.98;     // 近 10 日確實有拉回 ≥3%
-    if(pulled&&okMA&&lo>=prevLow&&(tr.state==='多頭'||tr.hl)) good.push('拉回後再上漲');
+    if(pulled&&okMA&&lo>=prevLow&&(tr.state==='多頭'||tr.hl)) pushGood('拉回後再上漲');
   }
   // album8：均線長期糾結後爆量長紅發散（飆股特徵6）
   if(i>=12&&m5&&m10&&m20&&red&&chgPct>=3&&volR>=2&&price>Math.max(m5,m10,m20)){
     let tight=0;
     for(let j=i-10;j<i;j++){const a=[c.ma5[j],c.ma10[j],c.ma20[j]];if(a.some(v=>v==null)) continue;if((Math.max(...a)-Math.min(...a))/Math.min(...a)<=0.03) tight++;}
-    if(tight>=8) good.push('均線糾結帶量突破');
+    if(tight>=8) pushGood('均線糾結帶量突破');
   }
-  if(three) good.push('揚升三法');
-  if(sty) good.push('一星二陽');
-  if(i>=3&&C[i]>C[i-1]&&C[i-1]>C[i-2]&&C[i]>O[i]&&C[i-1]>O[i-1]&&C[i-2]>O[i-2]) good.push('三紅兵');
+  if(three) pushGood('揚升三法');
+  if(sty) pushGood('一星二陽');
+  if(i>=3&&C[i]>C[i-1]&&C[i-1]>C[i-2]&&C[i]>O[i]&&C[i-1]>O[i-1]&&C[i-2]>O[i-2]) pushGood('三紅兵');
   good.forEach(t=>sigs.push({t,c:'to'}));
-  let bonus=Math.min(1.5,0.5*good.length);
+  let bonus=Math.min(1.5,0.5*goodToday); // 加分只算今日觸發的圖態
   if(div.bottom.length){bonus+=1;sigs.push({t:`底背離(${div.bottom.join('/')})`,c:'tg'});}
   // v3：布林通道壓縮後爆量突破上軌 +1.5（不受圖態上限限制）
   if(bb&&bb.breakout){bonus+=1.5;sigs.push({t:'布林壓縮後突破上軌·主升段發動',c:'tg'});}
@@ -2346,7 +2415,7 @@ function analyze(code,name,bars){
   const stop=Math.max(L[i],price*(1-slPct/100));
   return{code,name,price,open:O[i],chgPct,vol,volEst,volR,m5,m10,m20,m60,bias20:c.bias20,
     dif:difV,dea:deaV,hist:histV,K:kv,D:dv,score:total,sigs,warns,isBull:tr.state==='多頭',
-    lastDate:bars[i].date,meta,period,gran,granSell,ma20Slope:ma20Slope(c),good,bad,div,ef,trend:tr.state,
+    lastDate:bars[i].date,meta,period,gran,gran5,granSell,ma20Slope:ma20Slope(c),good,bad,div,ef,trend:tr.state,
     entry:price,stop,stopPct:(price-stop)/price*100};
 }
 
@@ -2428,14 +2497,15 @@ function analyzeBounce(code,name,bars,maxBias){
   const div=divergence(c);
   if(div.bottom.length){score+=2;sigs.push({t:`底背離(${div.bottom.join('/')})`,c:'tg'});}
   // 5. 買點4：負乖離 ≤ -15% 且爆量紅K止跌
-  const gran=granville(c);
-  if(gran.some(g=>g.n===4)){score+=1;sigs.push({t:'買點4 負乖離反彈',c:'tb'});}
+  const gran=granvilleRecent(c); // [2026-12-18 Muse] 近10日買點＋天數標示
+  const g4=gran.find(g=>g.n===4);
+  if(g4){if(g4.age===0)score+=1;sigs.push({t:g4.label,c:'tb'});} // 只有今日觸發給分
   else if(bias20<=-15) sigs.push({t:'負乖離≤-15%',c:'ty'});
   // 6. 量
   if(volR>=1.2){score+=1;sigs.push({t:`量×${volR.toFixed(1)}`,c:'to'});}
   // 7. W底
-  const wb=wBottom(c);
-  if(wb){score+=1;sigs.push({t:'W底突破',c:'tg'});}
+  const wb=wBottomRecent(c);
+  if(wb){if(wb.age===0)score+=1;sigs.push({t:'W底突破'+ageTag(wb.age),c:'tg'});} // 只有今日觸發給分
   sigs.push({t:`乖離${bias20.toFixed(1)}%`,c:'tb'});
 
   if(ma20Declining) warns.push('MA20↓趨勢中');
@@ -2488,7 +2558,7 @@ async function startScan(){
   } else if(listType==='watchlist'){
     tickers=WATCHLIST;
   } else if(listType==='twse_all'){
-    setProgress('progFill','progTxt',0,1,'載入全上市股票清單...');
+    setProgress('progFill','progTxt',0,1,'載入全上市櫃＋ETF清單...');
     const minVol=parseInt(document.getElementById('minVol').value)||1000;
     const all=await fetchAllStocks(minVol);
     if(!all.length){
@@ -2917,7 +2987,7 @@ function renderTable(){
     const macdC=r.dif>0&&r.dif>r.dea?'pu':'pd';
     const biasC=Math.abs(r.bias20)>15?'pd':Math.abs(r.bias20)>8?'yellow':'';
     const periodCell=r.period.map(p=>`<span class="tag ${p==='短'?'tr':p==='中'?'ty':'tg'}">${p}線</span>`).join('')+
-      r.gran.map(g=>`<span class="tag tb" title="${esc(g.label)}">買${g.n}</span>`).join('')||'<span style="color:var(--text2);font-size:10px">—</span>';
+      [...(r.gran||[]),...(r.gran5||[])].map(g=>`<span class="tag tb" title="${esc(g.label)}">買${g.n}${g.label.includes('(5日)')?'(5日)':''}${g.age?`·${g.age}天前`:'·今'}</span>`).join('')||'<span style="color:var(--text2);font-size:10px">—</span>';
     return `<tr>
       <td>${scoreBadge(r.score)}</td>
       <td class="code-cell chart-link" data-chart="${esc(r.code)}" data-src="scan" title="點擊看 K 線圖"><div class="nm">${esc(r.name)} 📈</div><div class="cd">${esc(r.code)}${dataBadge(r.meta)}</div></td>
@@ -3025,7 +3095,7 @@ function onListChange(){
   const v=document.getElementById('listType').value;
   if(v==='holdings') document.getElementById('customTickers').value=portfolio.map(h=>h.code).join(',');
   else if(v==='watchlist') document.getElementById('customTickers').value=WATCHLIST.join(',');
-  else if(v==='twse_all') document.getElementById('customTickers').value='（掃描全上市約900支）';
+  else if(v==='twse_all') document.getElementById('customTickers').value='（掃描全上市櫃＋ETF，量篩後約600-900支）';
 }
 
 // ============================================================
@@ -4023,7 +4093,7 @@ async function startStandalone(){
   document.getElementById('menuPassword').style.display='none';
   document.getElementById('menuSources').style.display='';
   document.getElementById('tbtn-admin').style.display='none';
-  document.querySelectorAll('#listType option[value="twse_all"]').forEach(o=>o.textContent='全上市股票（約1000支，手機較慢）');
+  document.querySelectorAll('#listType option[value="twse_all"]').forEach(o=>o.textContent='全上市櫃＋ETF（手機較慢）');
   await loadPortfolio();
   await loadMoneySettings();
   renderPortfolio();
