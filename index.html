@@ -1150,7 +1150,7 @@ const saMarket={
         for(const [code,row] of Object.entries(d.tpex||{})){
           if(have.has(code)||!(row[3]>0)) continue;
           saMarketOf[code]='tpex';
-          out.push({code,name:code,close:row[3],vol:row[4],chgPct:0,market:'tpex'});
+          out.push({code,name:'',close:row[3],vol:row[4],chgPct:0,market:'tpex'});
         }
       }
     }catch(e){console.warn('共用資料補上櫃名單',e);}
@@ -2585,7 +2585,7 @@ async function startScan(){
       endScan();return;
     }
     tickers=all.map(s=>s.code);
-    all.forEach(s=>nameMap[s.code]=s.name);
+    all.forEach(s=>{if(s.name&&s.name!==s.code)nameMap[s.code]=s.name;});
     document.getElementById('sFiltered').textContent=tickers.length;
   } else {
     tickers=customInput.split(/[,\s、，]+/).map(t=>t.trim().toUpperCase()).filter(Boolean);
@@ -2656,7 +2656,7 @@ async function startBounceScan(){
     endBounceScan();return;
   }
   const tickers=all.map(s=>s.code);
-  const nameMap={};all.forEach(s=>nameMap[s.code]=s.name);
+  const nameMap={};all.forEach(s=>{if(s.name&&s.name!==s.code)nameMap[s.code]=s.name;});
   document.getElementById('bsTotal').textContent=tickers.length;
 
   const total=tickers.length;let done=0,passed=0;
