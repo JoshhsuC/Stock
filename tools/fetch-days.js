@@ -29,7 +29,7 @@ function row(o, h, l, c, sh, flag) {
   return [p(o), p(h), p(l), c, Math.round(sh / 1000) || 0, flag ? 1 : 0];
 }
 async function twse(date) {
-  const d = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${date.replace(/-/g, '')}&type=ALLBUT0999&response=json`);
+  const d = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${date.replace(/-/g, '')}&type=ALL&response=json`);
   const out = {};
   if (d.stat !== 'OK') return out;
   for (const t of d.tables || []) {
