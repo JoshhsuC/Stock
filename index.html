@@ -1135,10 +1135,26 @@ const saMarket={
   },
   async listed(){
     const {prices}=await this.prices();
-    return Object.entries(prices).filter(([,v])=>v.price>0).map(([code,v])=>{ // [2026-12-18 Muse] 上市＋上櫃都進掃描名單
+    const out=Object.entries(prices).filter(([,v])=>v.price>0).map(([code,v])=>{
       const prev=v.price-v.chg;
       return {code,name:v.name,close:v.price,vol:v.vol,chgPct:prev>0?v.chg/prev*100:0,market:v.market};
     });
+    // [2026-12-19 Muse 修改] 瀏覽器直連櫃買被 CORS 擋下，上櫃進不了名單（量篩只剩上市 534 檔）。
+    // 改用 GitHub 共用資料庫最新一日補齊上櫃（含上櫃ETF）的收盤與量；名稱之後由即時報價補。
+    try{
+      const idx=await directJson(SHARED_DAYS+'index.json');
+      const last=(idx.days||[])[idx.days.length-1];
+      if(last){
+        const d=await sharedDay(last);
+        const have=new Set(out.map(x=>x.code));
+        for(const [code,row] of Object.entries(d.tpex||{})){
+          if(have.has(code)||!(row[3]>0)) continue;
+          saMarketOf[code]='tpex';
+          out.push({code,name:code,close:row[3],vol:row[4],chgPct:0,market:'tpex'});
+        }
+      }
+    }catch(e){console.warn('共用資料補上櫃名單',e);}
+    return out;
   },
   async month(code,ym){
     const past=ym<tpeNow().date.slice(0,7).replace('-','');   // 已過去的月份不會再變，存在瀏覽器 IndexedDB
