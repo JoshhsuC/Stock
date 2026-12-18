@@ -1798,8 +1798,9 @@ function granville(c,maKey='ma20'){
     for(let j=i-5;j<i;j++){if(j<0||ma[j]==null) continue;if(L[j]<=ma[j]*1.015) touch=true;if(C[j]<ma[j]) broke=true;}
     if(touch&&!broke) out.push({n:2,label:`買點2${tag} 拉回${line}`});
   }
-  // 買點3：均線上揚，收盤假跌破後 1–3 天內以紅K站回
-  if(up&&C[i]>m&&red&&!out.length){
+  // 買點3：均線上揚，收盤假跌破後以紅K站回（只認站回當天：昨天收盤還在均線下，
+  // 否則站回後連續幾天都會重複觸發——2026-12-19 華城實例，買3應為12/16而非12/18）
+  if(up&&C[i]>m&&red&&!out.length&&C[i-1]<=ma[i-1]){
     let fake=false;for(let j=i-3;j<i;j++) if(j>=0&&ma[j]!=null&&C[j]<ma[j]) fake=true;
     if(fake) out.push({n:3,label:`買點3${tag} 假跌破站回`});
   }
