@@ -69,7 +69,9 @@ function weekdays(from, to) {
   const now = tpeNow(), today = now.slice(0, 10), hour = +now.slice(11, 13);
   const start = new Date(today + 'T12:00:00Z'); start.setUTCMonth(start.getUTCMonth() - (months - 1)); start.setUTCDate(1);
   const have = new Set(index.days), closed = new Set(index.closed);
-  const todo = weekdays(start.toISOString().slice(0, 10), today).filter(d => !have.has(d) && !closed.has(d));
+  // [2026-12-19 Muse 修改] 補抓月數 >1 時，範圍內已有檔案也重抓合併（補上市 ETF 等舊缺漏）；
+  // 每日排程 months=1 行為不變，只抓還沒有的日期。
+  const todo = weekdays(start.toISOString().slice(0, 10), today).filter(d => !closed.has(d) && (months > 1 || !have.has(d)));
   console.log(`補抓 ${months} 個月，待抓 ${todo.length} 天（已有 ${have.size} 天、休市 ${closed.size} 天）`);
   let ok = 0, fail = 0;
   for (const date of todo) {
@@ -83,7 +85,11 @@ function weekdays(from, to) {
         continue;
       }
       if (!na || !nb) { fail++; console.log(date, `資料不完整（上市 ${na}、上櫃 ${nb}），下次再抓`); continue; }
-      fs.writeFileSync(path.join(dir, date + '.json'), JSON.stringify({ date, twse: a, tpex: b }));
+      // 重抓舊檔時與既有資料合併，新抓的為準，避免把舊檔獨有的代號洗掉
+      let oldData = {};
+      try { oldData = JSON.parse(fs.readFileSync(path.join(dir, date + '.json'), 'utf8')); } catch { }
+      fs.writeFileSync(path.join(dir, date + '.json'),
+        JSON.stringify({ date, twse: { ...(oldData.twse || {}), ...a }, tpex: { ...(oldData.tpex || {}), ...b } }));
       have.add(date); ok++;
       console.log(date, `上市 ${na} 檔、上櫃 ${nb} 檔`);
     } catch (e) { fail++; console.log(date, '失敗：' + e.message); if (/封鎖|HTTP 403/.test(e.message)) { console.log('被暫時封鎖，先停止，下次再接著抓'); break; } }
