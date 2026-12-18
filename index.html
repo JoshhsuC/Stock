@@ -1793,7 +1793,9 @@ function granville(c,maKey='ma20'){
   const crossed=C[i]>m&&C[i-1]<=ma[i-1];
   if(crossed&&flatOrUp&&below>=3&&red) out.push({n:1,label:`買點1${tag} 突破${line}`});
   // 買點2：均線上揚，股價回檔到均線附近、收盤不破，再收紅反彈
-  if(up&&C[i]>m&&red&&C[i]>C[i-1]){
+  // [2026-12-19 Muse] 同買3修正：只認反彈第一天（昨天收盤未漲或昨天還在回檔碰均線），
+  // 否則回檔後連漲幾天都會重複觸發、標成今日。
+  if(up&&C[i]>m&&red&&C[i]>C[i-1]&&(C[i-1]<=C[i-2]||L[i-1]<=ma[i-1]*1.015)){
     let touch=false,broke=false;
     for(let j=i-5;j<i;j++){if(j<0||ma[j]==null) continue;if(L[j]<=ma[j]*1.015) touch=true;if(C[j]<ma[j]) broke=true;}
     if(touch&&!broke) out.push({n:2,label:`買點2${tag} 拉回${line}`});
