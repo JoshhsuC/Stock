@@ -1827,7 +1827,8 @@ function granvilleRecent(c,maxAge=10,maKey='ma20'){ // [2026-12-18 Muse] Josh �
     // 把判斷日移到 j，bias/body/量比等當日欄位要跟著重算
     const avg=(a,from,to)=>{let s=0,n=0;for(let k=Math.max(0,from);k<=to;k++){s+=a[k];n++;}return n?s/n:0;};
     const v20=avg(c.V,j-20,j-1),m20=c.ma20[j];
-    const cj={...c,i:j,volT:c.V[j],v20,volR20:v20>0?c.V[j]/v20:1,
+    const v5=avg(c.V,j-5,j-1);
+    const cj={...c,i:j,volT:c.V[j],v20,volR20:v20>0?c.V[j]/v20:1,volR:v5>0?c.V[j]/v5:1,
       chg:j>0?pct(c.C[j],c.C[j-1]):0,body:c.O[j]?pct(c.C[j],c.O[j]):0,
       bias20:m20?(c.C[j]-m20)/m20*100:0};
     for(const g of granville(cj,maKey)){
