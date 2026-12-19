@@ -1798,12 +1798,19 @@ function granville(c,maKey='ma20'){
   // 否則回檔後連漲幾天都會重複觸發、標成今日。
   if(up&&C[i]>m&&red&&C[i]>C[i-1]&&(C[i-1]<=C[i-2]||L[i-1]<=ma[i-1]*1.015)){
     let touch=false,broke=false,wasAbove=false;
-    for(let j=i-5;j<i;j++){if(j<0||ma[j]==null) continue;
-      if(L[j]<=ma[j]*1.015&&L[j]>=ma[j]*0.97) touch=true;if(C[j]<ma[j]) broke=true;}
-    // [2026-12-19 Muse] 依 Gemini 收緊：近10日曾站上均線3%以上（真拉回，不是貼線盤整），
-    // 且今日收盤過昨高確認轉強。解決買2太寬鬆、容易觸發。
+    // [2026-12-19 Muse] 依 Josh 截圖的 Gemini 買2條件：近3日低點觸及均線附近
+    // （最低價 ≤ 均線×1.02 且 ≥ 均線×0.97），收盤不破
+    for(let j=i-3;j<i;j++){if(j<0||ma[j]==null) continue;
+      if(L[j]<=ma[j]*1.02&&L[j]>=ma[j]*0.97) touch=true;if(C[j]<ma[j]) broke=true;}
+    for(let j=i-5;j<i;j++){if(j>=0&&ma[j]!=null&&C[j]<ma[j]) broke=true;}
+    // 近10日曾站上均線3%以上（真拉回，不是貼線盤整），今日收盤過昨高確認轉強
     for(let j=i-10;j<i;j++){if(j>=0&&ma[j]!=null&&C[j]>=ma[j]*(is5?1.02:1.03)) wasAbove=true;}
-    if(touch&&!broke&&wasAbove&&C[i]>H[i-1]) out.push({n:2,label:`買點2${tag} 拉回${line}`});
+    // 進階濾網：量縮回檔、出量轉強（回檔日量低於5日均量，今日量大於昨日或5日均量）
+    const avgV=(a,b)=>{let t=0,n=0;for(let k=a;k<=b;k++)if(k>=0){t+=c.V[k];n++;}return n?t/n:0;};
+    const v5pre=avgV(i-5,i-1);
+    const shrink=[i-3,i-2,i-1].some(j=>j>=0&&c.V[j]<v5pre);
+    const expand=c.V[i]>c.V[i-1]||c.V[i]>v5pre;
+    if(touch&&!broke&&wasAbove&&C[i]>H[i-1]&&shrink&&expand) out.push({n:2,label:`買點2${tag} 拉回${line}`});
   }
   // 買點3：均線上揚，收盤假跌破後以紅K站回（只認站回當天：昨天收盤還在均線下，
   // 否則站回後連續幾天都會重複觸發——2026-12-19 華城實例，買3應為12/16而非12/18）
