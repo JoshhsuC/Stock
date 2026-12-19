@@ -1791,14 +1791,19 @@ function granville(c,maKey='ma20'){
   // 買點1：均線由降轉平／上揚，股價由下往上突破（只認當天穿越，觸發日才準）
   let below=0;for(let j=i-8;j<i-1;j++) if(ma[j]!=null&&C[j]<ma[j]) below++;
   const crossed=C[i]>m&&C[i-1]<=ma[i-1];
-  if(crossed&&flatOrUp&&below>=3&&red) out.push({n:1,label:`買點1${tag} 突破${line}`});
+  // [2026-12-19 Muse] 依 Gemini 勝率評估收緊：帶量（量比≥1.5）＋實體紅K 2%~7%，濾假突破
+  if(crossed&&flatOrUp&&below>=3&&red&&c.volR>=1.5&&c.body>=2&&c.body<=7) out.push({n:1,label:`買點1${tag} 突破${line}`});
   // 買點2：均線上揚，股價回檔到均線附近、收盤不破，再收紅反彈
   // [2026-12-19 Muse] 同買3修正：只認反彈第一天（昨天收盤未漲或昨天還在回檔碰均線），
   // 否則回檔後連漲幾天都會重複觸發、標成今日。
   if(up&&C[i]>m&&red&&C[i]>C[i-1]&&(C[i-1]<=C[i-2]||L[i-1]<=ma[i-1]*1.015)){
-    let touch=false,broke=false;
-    for(let j=i-5;j<i;j++){if(j<0||ma[j]==null) continue;if(L[j]<=ma[j]*1.015) touch=true;if(C[j]<ma[j]) broke=true;}
-    if(touch&&!broke) out.push({n:2,label:`買點2${tag} 拉回${line}`});
+    let touch=false,broke=false,wasAbove=false;
+    for(let j=i-5;j<i;j++){if(j<0||ma[j]==null) continue;
+      if(L[j]<=ma[j]*1.015&&L[j]>=ma[j]*0.97) touch=true;if(C[j]<ma[j]) broke=true;}
+    // [2026-12-19 Muse] 依 Gemini 收緊：近10日曾站上均線3%以上（真拉回，不是貼線盤整），
+    // 且今日收盤過昨高確認轉強。解決買2太寬鬆、容易觸發。
+    for(let j=i-10;j<i;j++){if(j>=0&&ma[j]!=null&&C[j]>=ma[j]*(is5?1.02:1.03)) wasAbove=true;}
+    if(touch&&!broke&&wasAbove&&C[i]>H[i-1]) out.push({n:2,label:`買點2${tag} 拉回${line}`});
   }
   // 買點3：均線上揚，收盤假跌破後以紅K站回（只認站回當天：昨天收盤還在均線下，
   // 否則站回後連續幾天都會重複觸發——2026-12-19 華城實例，買3應為12/16而非12/18）
