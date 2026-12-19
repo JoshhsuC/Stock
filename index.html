@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261219.15</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261220.16</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -418,18 +418,57 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
     <div class="stats" id="portStats" style="margin-bottom:0"></div>
   </div>
 
-  <!-- 長期盈虧走勢 -->
+  <!-- 損益回顧（長期盈虧走勢）[2026-12-20 Muse] -->
   <div class="card">
-    <div class="card-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">📈 長期盈虧走勢
-      <span style="font-size:10px;font-weight:400;color:var(--text2)">每次「更新報價」或「技術分析」自動記錄當天一筆（同一天以最後一次為準）</span>
+    <div class="card-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">📈 損益回顧（長期盈虧走勢）
+      <span style="font-size:10px;font-weight:400;color:var(--text2)">每次「更新報價」或「技術分析」自動記錄當天一筆（同一天以最後一次為準）；沒打開網頁的日子不會自動記錄，可用「補齊漏記」補登</span>
       <span style="flex:1"></span>
       <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="recordSnapshot(true)">📸 立即記錄</button>
+      <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="backfillSnapshots(this)">🧩 補齊漏記</button>
       <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="toggleHistTable()">📋 表格</button>
     </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">
+      <button class="btn btn-secondary hist-range" data-range="month" style="padding:3px 10px;font-size:11px" onclick="setHistRange('month')">本月</button>
+      <button class="btn btn-secondary hist-range" data-range="1m" style="padding:3px 10px;font-size:11px" onclick="setHistRange('1m')">近1個月</button>
+      <button class="btn btn-secondary hist-range" data-range="ytd" style="padding:3px 10px;font-size:11px" onclick="setHistRange('ytd')">今年</button>
+      <button class="btn btn-secondary hist-range" data-range="1y" style="padding:3px 10px;font-size:11px" onclick="setHistRange('1y')">近1年</button>
+      <button class="btn btn-secondary hist-range" data-range="all" style="padding:3px 10px;font-size:11px" onclick="setHistRange('all')">全部</button>
+      <button class="btn btn-secondary hist-range" data-range="custom" style="padding:3px 10px;font-size:11px" onclick="setHistRange('custom')">自訂</button>
+      <span id="histCustom" style="display:none;gap:4px;align-items:center;font-size:11px">
+        <input type="date" id="histFrom" onchange="renderHistory()"> ～ <input type="date" id="histTo" onchange="renderHistory()">
+      </span>
+    </div>
+    <div id="histSummary" style="font-size:12px;line-height:1.7;color:var(--text2)"></div>
     <div id="histInfo" style="font-size:12px;min-height:18px;color:var(--text2)"></div>
     <div id="histWrap" style="position:relative;touch-action:none"><canvas id="histCanvas" style="width:100%;height:220px;display:block"></canvas></div>
     <div id="histTable" style="display:none;max-height:260px;overflow:auto;margin-top:8px"></div>
-    <div style="font-size:10px;color:var(--text2);margin-top:4px">記錄的是「當時持股」的未實現損益；賣出後的已實現損益不在其中。用圖片更新庫存換股時，成本會跟著改變。</div>
+    <div style="font-size:10px;color:var(--text2);margin-top:4px">總資產＝股票市值＋交割後現金；期間損益＝期末總資產−期初總資產−期間淨入金。舊紀錄（本次更新前）沒有持股明細，總資產以市值＋當時記錄的現金推算，可能未含完整現金。點歷史表格任一列可看該日明細。</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:12px">
+      <b>指定日期回顧</b>
+      <input type="date" id="histDay">
+      <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="showSnapshotDay()">查看該日</button>
+    </div>
+    <div id="histDayBox" style="margin-top:6px"></div>
+    <div style="margin-top:12px;font-size:12px"><b>💸 入金／出金紀錄</b>
+      <span style="font-size:10px;color:var(--text2)">用來把新投入／領出的錢從損益中扣除；記錄後請同步更新上方「本金」與「帳戶可用資金」，避免重複計算。</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">
+        <input type="date" id="flowDate">
+        <select id="flowType"><option value="in">入金</option><option value="out">出金</option></select>
+        <input type="number" id="flowAmount" placeholder="金額（元）" min="0" style="width:130px">
+        <input type="text" id="flowNote" placeholder="備註（可空）" style="width:140px">
+        <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="addFlow()">➕ 新增</button>
+      </div>
+      <div id="flowList" style="max-height:180px;overflow:auto"></div>
+    </div>
+    <div style="margin-top:12px;font-size:12px"><b>🗂 每月損益</b></div>
+    <div id="histMonthly" style="max-height:240px;overflow:auto;margin-top:4px"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:12px">
+      <b>備份</b>
+      <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="exportBackup()">⬇ 匯出備份 JSON</button>
+      <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="document.getElementById('backupFile').click()">⬆ 匯入備份</button>
+      <input type="file" id="backupFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
+      <span style="font-size:10px;color:var(--orange)">備份檔含你的庫存與損益，存自己手機／電腦就好，不要上傳公開 GitHub。</span>
+    </div>
   </div>
 
   <!-- 操作按鈕 -->
@@ -3253,13 +3292,13 @@ async function loadMoneySettings(){
 // ============================================================
 // 盈虧走勢與交割款（ledger：伺服器版存帳號裡，單機版存瀏覽器）
 // ============================================================
-let ledger={history:[],settle:[]},histTableOpen=false,histHover=null;
+let ledger={history:[],settle:[],flows:[]},histTableOpen=false,histHover=null,histRange='all',histBenchKey='';
 async function loadLedger(){
   let d={};
   try{d=MODE==='standalone'?{data:SA.get('ledger',{})}:await api('/api/data/ledger');}catch(e){console.warn('盈虧紀錄',e);}
   const v=d.data||{};
-  ledger={history:Array.isArray(v.history)?v.history:[],settle:Array.isArray(v.settle)?v.settle:[]};
-  renderSettle();renderHistory();
+  ledger={history:Array.isArray(v.history)?v.history:[],settle:Array.isArray(v.settle)?v.settle:[],flows:Array.isArray(v.flows)?v.flows:[]};
+  renderSettle();renderHistory();renderFlows();
 }
 let saveLedgerTimer=null;
 function saveLedger(){
@@ -3342,43 +3381,145 @@ function recordSnapshot(manual,prices,date){
   const cost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
   const value=priced.reduce((a,x)=>a+x.p*x.h.qty,0)+portfolio.filter(h=>!priced.some(x=>x.h===h)).reduce((a,h)=>a+h.cost*h.qty,0);
   const d=date||portfolio.map(h=>h.priceDate).filter(Boolean).sort().pop()||tpeNow().date;
+  const cashNow=Math.round(settledCash(parseFloat(document.getElementById('availableCash')?.value)||0));
+  const principal=parseFloat(document.getElementById('totalAsset')?.value)||0;
+  const priceOf=h=>{const x=priced.find(y=>y.h===h);return x?x.p:h.cost;};
   const e={date:d,cost:Math.round(cost),value:Math.round(value),pnl:Math.round(value-cost),pnlPct:cost>0?Math.round((value-cost)/cost*10000)/100:0,
-    cash:settledCash(parseFloat(document.getElementById('availableCash')?.value)||0),n:portfolio.length,intraday:portfolio.some(h=>h.priceIntraday),at:new Date().toISOString()};
+    cash:cashNow,n:portfolio.length,intraday:portfolio.some(h=>h.priceIntraday),at:new Date().toISOString(),
+    principal:principal>0?Math.round(principal):null,totalAssets:Math.round(value)+cashNow,
+    realizedEst:principal>0?Math.round(cost)+cashNow-Math.round(principal):null,unrealized:Math.round(value-cost),
+    holdings:portfolio.map(h=>{const pr=priceOf(h),v=pr*h.qty,c=h.cost*h.qty;return {code:h.code,name:h.name||'',qty:h.qty,cost:h.cost,price:pr,value:Math.round(v),pnl:Math.round(v-c),pnlPct:c>0?Math.round((v-c)/c*10000)/100:0};})};
   ledger.history=ledger.history.filter(x=>x.date!==d).concat([e]).sort((a,b)=>a.date<b.date?-1:1).slice(-2000);
   saveLedger();renderHistory();
   if(manual) document.getElementById('histInfo').textContent=`已記錄 ${d}：損益 ${moneyFmt(e.pnl)}（${e.pnlPct}%）`;
 }
 function toggleHistTable(){histTableOpen=!histTableOpen;renderHistory();}
+// [2026-12-20 Muse] 損益回顧：純計算函式（可獨立測試）
+// 舊快照沒有 totalAssets：以市值＋當時記錄現金推算
+const snapTotal=x=>x.totalAssets!=null?x.totalAssets:(+x.value||0)+(+x.cash||0);
+const snapUnreal=x=>x.unrealized!=null?x.unrealized:(+x.pnl||0);
+// 淨入金：入金正、出金負，計入日期 >from 且 ≤to
+function netFlowBetween(flows,from,to){
+  return (flows||[]).filter(f=>f.date>from&&f.date<=to)
+    .reduce((a,f)=>a+(f.type==='out'?-1:1)*(+f.amount||0),0);
+}
+function maxDrawdown(values){
+  let peak=-Infinity,dd=0,ddPct=0;
+  for(const v of values){if(v>peak)peak=v;const d=peak-v;if(d>dd){dd=d;ddPct=peak>0?d/peak*100:0;}}
+  return {dd:Math.round(dd),ddPct:Math.round(ddPct*100)/100};
+}
+// 期間摘要：期初取 start 當天或之前最近一筆（沒有就用期間內第一筆），期末取 end 當天或之前最近一筆
+function periodSummary(history,flows,start,end){
+  const H=(history||[]).slice().sort((a,b)=>a.date<b.date?-1:1);
+  const endSnap=[...H].reverse().find(x=>x.date<=end)||null;
+  let startSnap=[...H].reverse().find(x=>x.date<=start)||null;
+  let startApprox=false;
+  if(!startSnap){startSnap=H.find(x=>x.date>start&&x.date<=end)||null;startApprox=!!startSnap&&start>'0000-12-31';}
+  if(!startSnap||!endSnap||startSnap.date>=endSnap.date) return null;
+  const points=H.filter(x=>x.date>=startSnap.date&&x.date<=endSnap.date);
+  if(points.length<2) return null;
+  const netFlow=netFlowBetween(flows,startSnap.date,endSnap.date);
+  const pnl=snapTotal(endSnap)-snapTotal(startSnap)-netFlow;
+  const base=snapTotal(startSnap);
+  const dd=maxDrawdown(points.map(snapTotal));
+  return {startSnap,endSnap,points,startApprox,netFlow,pnl:Math.round(pnl),
+    retPct:base>0?Math.round(pnl/base*10000)/100:null,
+    maxDD:dd.dd,maxDDPct:dd.ddPct,
+    unrealChange:Math.round(snapUnreal(endSnap)-snapUnreal(startSnap))};
+}
+// 每月損益：月末快照 vs 上月末快照，扣當月淨入金（>上月末日 且 ≤本月末日）
+function monthlySummary(history,flows){
+  const H=(history||[]).slice().sort((a,b)=>a.date<b.date?-1:1);
+  const byMonth={};
+  H.forEach(x=>{const m=x.date.slice(0,7);(byMonth[m]=byMonth[m]||[]).push(x);});
+  const months=Object.keys(byMonth).sort();
+  return months.map((m,i)=>{
+    const rows=byMonth[m],last=rows[rows.length-1];
+    const prev=i>0?byMonth[months[i-1]][byMonth[months[i-1]].length-1]:null;
+    const netFlow=prev?netFlowBetween(flows,prev.date,last.date):0;
+    return {month:m,endDate:last.date,totalAssets:snapTotal(last),unrealized:snapUnreal(last),
+      days:rows.length,netFlow,
+      pnl:prev?Math.round(snapTotal(last)-snapTotal(prev)-netFlow):null,
+      fromFirst:!prev};
+  }).reverse();
+}
+function histRangeDates(){
+  const today=tpeNow().date,[y,m]=today.split('-').map(Number);
+  const shift=(yy,mm)=>{const d=new Date(Date.UTC(y+yy,m-1+mm,Math.min(+today.slice(8),28)));return d.toISOString().slice(0,10);};
+  if(histRange==='month') return {start:today.slice(0,7)+'-01',end:today,label:'本月'};
+  if(histRange==='1m') return {start:shift(0,-1),end:today,label:'近1個月'};
+  if(histRange==='ytd') return {start:y+'-01-01',end:today,label:'今年'};
+  if(histRange==='1y') return {start:shift(-1,0),end:today,label:'近1年'};
+  if(histRange==='custom'){
+    const f=document.getElementById('histFrom')?.value,t=document.getElementById('histTo')?.value;
+    return {start:f||'0000-01-01',end:t||today,label:'自訂'};
+  }
+  return {start:'0000-01-01',end:today,label:'全部'};
+}
+function setHistRange(r){
+  histRange=r;histHover=null;
+  document.getElementById('histCustom').style.display=r==='custom'?'inline-flex':'none';
+  renderHistory();
+}
+const signedMoney=n=>(n>=0?'+':'')+moneyFmt(n);
+const pnlCls=n=>n>=0?'green':'red';
 function renderHistory(){
   const cv=document.getElementById('histCanvas');if(!cv) return;
-  const H=ledger.history,info=document.getElementById('histInfo');
+  document.querySelectorAll('.hist-range').forEach(b=>{
+    const on=b.dataset.range===histRange;
+    b.style.fontWeight=on?'700':'400';b.style.opacity=on?'1':'.65';
+  });
+  const H=ledger.history.slice().sort((a,b)=>a.date<b.date?-1:1);
+  const info=document.getElementById('histInfo'),sum=document.getElementById('histSummary');
   const tbl=document.getElementById('histTable');
+  const {start,end,label}=histRangeDates();
+  const ps=periodSummary(H,ledger.flows,start,end);
+  const points=ps?ps.points:H.filter(x=>x.date>=start&&x.date<=end);
+  // 摘要
+  if(!H.length){
+    sum.innerHTML='尚無紀錄。先填上方「本金」與「帳戶可用資金」，再按「更新報價」或「立即記錄」，就會記下第一筆。';
+  }else if(!ps){
+    sum.innerHTML=`${label}期間紀錄不足（需要至少 2 筆不同日期的快照），目前共 ${H.length} 筆，先不計算期間損益。`;
+  }else{
+    sum.innerHTML=`<b style="color:var(--text)">${label}</b>　期初 ${esc(ps.startSnap.date)}${ps.startApprox?'（期間內第一筆）':''} 總資產 <b style="color:var(--text)">${moneyFmt(snapTotal(ps.startSnap))}</b>`+
+      `　→　期末 ${esc(ps.endSnap.date)} 總資產 <b style="color:var(--text)">${moneyFmt(snapTotal(ps.endSnap))}</b><br>`+
+      `期間損益 <b class="${pnlCls(ps.pnl)}">${signedMoney(ps.pnl)}</b>`+
+      (ps.retPct!=null?`（<span class="${pnlCls(ps.pnl)}">${ps.retPct>=0?'+':''}${ps.retPct.toFixed(2)}%</span>${ps.netFlow?'，分母為期初總資產，有出入金時為近似':''}）`:'')+
+      (ps.netFlow?`　期間淨入金 ${signedMoney(ps.netFlow)}（已扣除）`:'')+
+      `　最大回撤 ${moneyFmt(ps.maxDD)}（${ps.maxDDPct.toFixed(2)}%）`+
+      `　未實現損益變化 <span class="${pnlCls(ps.unrealChange)}">${signedMoney(ps.unrealChange)}</span>`+
+      `　<span id="histBench">0050 同期 —</span>`;
+    updateBench(ps.startSnap.date,ps.endSnap.date);
+  }
+  // 表格（期間內，點列看明細）
   tbl.style.display=histTableOpen?'':'none';
-  if(histTableOpen) tbl.innerHTML=`<table class="port-tbl"><thead><tr><th>日期</th><th>持股數</th><th>總成本</th><th>市值</th><th>未實現損益</th><th>損益%</th><th>可用資金</th></tr></thead><tbody>${
-    H.slice().reverse().map(x=>`<tr><td>${esc(x.date)}${x.intraday?' <span style="font-size:9px;color:var(--yellow)">盤中</span>':''}</td><td>${x.n}</td><td>${moneyFmt(x.cost)}</td><td>${moneyFmt(x.value)}</td><td class="${x.pnl>=0?'green':'red'}">${moneyFmt(x.pnl)}</td><td class="${x.pnl>=0?'green':'red'}">${x.pnlPct.toFixed(2)}%</td><td>${x.cash?moneyFmt(x.cash):'—'}</td></tr>`).join('')||'<tr><td colspan="7">尚無紀錄</td></tr>'}</tbody></table>`;
+  if(histTableOpen) tbl.innerHTML=`<table class="port-tbl"><thead><tr><th>日期</th><th>持股數</th><th>總成本</th><th>市值</th><th>現金</th><th>總資產</th><th>未實現損益</th><th>損益%</th></tr></thead><tbody>${
+    points.slice().reverse().map(x=>`<tr style="cursor:pointer" onclick="showSnapshotDay('${esc(x.date)}')" title="點看該日明細"><td>${esc(x.date)}${x.intraday?' <span style="font-size:9px;color:var(--yellow)">盤中</span>':''}${x.backfilled?' <span style="font-size:9px;color:var(--blue)">補登</span>':''}</td><td>${x.n}</td><td>${moneyFmt(x.cost)}</td><td>${moneyFmt(x.value)}</td><td>${x.cash?moneyFmt(x.cash):'—'}</td><td>${moneyFmt(snapTotal(x))}</td><td class="${pnlCls(x.pnl)}">${signedMoney(x.pnl)}</td><td class="${pnlCls(x.pnl)}">${(+x.pnlPct||0).toFixed(2)}%</td></tr>`).join('')||'<tr><td colspan="8">此期間尚無紀錄</td></tr>'}</tbody></table>`;
+  renderMonthly();
+  // 圖表：期間內未實現損益線（沿用原圖）
   const dpr=window.devicePixelRatio||1,W=cv.clientWidth||600,Hh=cv.clientHeight||220;
   cv.width=W*dpr;cv.height=Hh*dpr;
   const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,Hh);
-  if(!H.length){info.textContent='尚無紀錄。按「更新報價」後會自動記錄今天一筆。';return;}
+  if(!points.length){info.textContent=H.length?'此期間尚無紀錄。':'尚無紀錄。按「更新報價」後會自動記錄今天一筆。';cv._hx=null;return;}
   const left=8,right=78,top=10,bottom=20,pw=W-left-right,ph=Hh-top-bottom;
-  let hi=Math.max(0,...H.map(x=>x.pnl)),lo=Math.min(0,...H.map(x=>x.pnl));
+  let hi=Math.max(0,...points.map(x=>x.pnl)),lo=Math.min(0,...points.map(x=>x.pnl));
   const pad=(hi-lo)*0.08||1000;hi+=pad;lo-=pad;
-  const n=H.length,x=i=>left+(n===1?pw/2:i/(n-1)*pw),y=v=>top+(hi-v)/(hi-lo)*ph;
+  const n=points.length,x=i=>left+(n===1?pw/2:i/(n-1)*pw),y=v=>top+(hi-v)/(hi-lo)*ph;
   g.font='11px sans-serif';g.strokeStyle='#3d454c';g.fillStyle='#8c9bab';g.textAlign='left';
   for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;g.beginPath();g.moveTo(left,y(v));g.lineTo(W-right,y(v));g.stroke();g.fillText(moneyFmt(v),W-right+4,y(v)+4);}
   g.strokeStyle='#8c9bab';g.setLineDash([3,3]);g.beginPath();g.moveTo(left,y(0));g.lineTo(W-right,y(0));g.stroke();g.setLineDash([]);
   g.textAlign='center';
-  const step=Math.max(1,Math.ceil(n/6));for(let i=0;i<n;i+=step) g.fillText(H[i].date.slice(5).replace('-','/'),x(i),Hh-4);
+  const step=Math.max(1,Math.ceil(n/6));for(let i=0;i<n;i+=step) g.fillText(points[i].date.slice(5).replace('-','/'),x(i),Hh-4);
   // 損益線（正值紅、負值綠，台股慣例）
   g.lineWidth=2;
-  for(let i=1;i<n;i++){g.strokeStyle=(H[i].pnl+H[i-1].pnl)/2>=0?'#e06c75':'#4caf82';g.beginPath();g.moveTo(x(i-1),y(H[i-1].pnl));g.lineTo(x(i),y(H[i].pnl));g.stroke();}
+  for(let i=1;i<n;i++){g.strokeStyle=(points[i].pnl+points[i-1].pnl)/2>=0?'#e06c75':'#4caf82';g.beginPath();g.moveTo(x(i-1),y(points[i-1].pnl));g.lineTo(x(i),y(points[i].pnl));g.stroke();}
   g.lineWidth=1;
-  H.forEach((p,i)=>{g.fillStyle=p.pnl>=0?'#e06c75':'#4caf82';g.beginPath();g.arc(x(i),y(p.pnl),n>60?1.5:3,0,7);g.fill();});
-  const j=histHover!=null&&histHover<n?histHover:n-1,p=H[j];
+  points.forEach((p,i)=>{g.fillStyle=p.pnl>=0?'#e06c75':'#4caf82';g.beginPath();g.arc(x(i),y(p.pnl),n>60?1.5:3,0,7);g.fill();});
+  const j=histHover!=null&&histHover<n?histHover:n-1,p=points[j];
   if(histHover!=null){g.strokeStyle='rgba(205,214,223,.5)';g.beginPath();g.moveTo(x(j),top);g.lineTo(x(j),top+ph);g.stroke();}
-  const first=H[0];
-  info.innerHTML=`<b style="color:var(--text)">${esc(p.date)}</b>${p.intraday?'（盤中）':''}　市值 ${moneyFmt(p.value)}　成本 ${moneyFmt(p.cost)}　未實現損益 <b class="${p.pnl>=0?'green':'red'}">${moneyFmt(p.pnl)}（${p.pnlPct.toFixed(2)}%）</b>`+
-    (n>1?`　｜自 ${esc(first.date)} 起損益變化 <span class="${p.pnl-first.pnl>=0?'green':'red'}">${moneyFmt(p.pnl-first.pnl)}</span>，共 ${n} 筆`:'');
+  const first=points[0];
+  info.innerHTML=`<b style="color:var(--text)">${esc(p.date)}</b>${p.intraday?'（盤中）':''}${p.backfilled?'（補登）':''}　總資產 ${moneyFmt(snapTotal(p))}　市值 ${moneyFmt(p.value)}　成本 ${moneyFmt(p.cost)}　未實現損益 <b class="${pnlCls(p.pnl)}">${signedMoney(p.pnl)}（${(+p.pnlPct||0).toFixed(2)}%）</b>`+
+    (n>1?`　｜自 ${esc(first.date)} 起未實現損益變化 <span class="${pnlCls(p.pnl-first.pnl)}">${signedMoney(p.pnl-first.pnl)}</span>，共 ${n} 筆`:'');
   cv._hx={left,pw,n};
 }
 (function(){
@@ -3390,6 +3531,155 @@ function renderHistory(){
   wrap.addEventListener('touchmove',e=>mv(e.touches[0].clientX),{passive:true});
   window.addEventListener('resize',()=>renderHistory());
 })();
+// 0050 同期漲跌（用 GitHub 共用資料 data/days，取不到就顯示 —）
+async function updateBench(fromDate,toDate){
+  const key=fromDate+'~'+toDate;histBenchKey=key;
+  try{
+    const idx=await sharedIndex();if(!idx) return;
+    const days=[...idx.days].sort();
+    const pick=d=>{const c=days.filter(x=>x<=d);return c.length?c[c.length-1]:null;};
+    const d1=pick(fromDate),d2=pick(toDate);
+    if(!d1||!d2||d1===d2) return;
+    const [a,b]=await Promise.all([sharedDay(d1),sharedDay(d2)]);
+    const c1=a.rows['0050']?.[3],c2=b.rows['0050']?.[3];
+    if(!(c1>0&&c2>0)||histBenchKey!==key) return;
+    const el=document.getElementById('histBench');if(!el) return;
+    const pct=(c2/c1-1)*100;
+    el.innerHTML=`0050 同期 <span class="${pnlCls(pct)}">${pct>=0?'+':''}${pct.toFixed(2)}%</span>（${esc(d1)} ${c1} → ${esc(d2)} ${c2}）`;
+  }catch(e){/* 取不到就維持 — */}
+}
+function renderMonthly(){
+  const box=document.getElementById('histMonthly');if(!box) return;
+  const rows=monthlySummary(ledger.history,ledger.flows);
+  box.innerHTML=rows.length?`<table class="port-tbl"><thead><tr><th>月份</th><th>月末總資產</th><th>當月損益</th><th>月末未實現</th><th>紀錄天數</th></tr></thead><tbody>${
+    rows.map(r=>`<tr><td>${esc(r.month)}<span style="font-size:10px;color:var(--text2)">（至 ${esc(r.endDate.slice(5))}）</span></td><td>${moneyFmt(r.totalAssets)}</td><td class="${r.pnl==null?'':pnlCls(r.pnl)}">${r.pnl==null?'—（首月，無上月末可比）':signedMoney(r.pnl)}${r.netFlow?`<span style="font-size:10px;color:var(--text2)"> 淨入金 ${signedMoney(r.netFlow)} 已扣</span>`:''}</td><td class="${pnlCls(r.unrealized)}">${signedMoney(r.unrealized)}</td><td>${r.days}</td></tr>`).join('')
+  }</tbody></table>`:'<div style="font-size:12px;color:var(--text2)">尚無紀錄。</div>';
+}
+// 指定日期回顧：找該日或之前最近一筆快照
+function showSnapshotDay(date){
+  const box=document.getElementById('histDayBox');if(!box) return;
+  const d=date||document.getElementById('histDay')?.value;
+  if(!d){box.innerHTML='<span style="font-size:12px;color:var(--text2)">先選日期。</span>';return;}
+  const H=ledger.history.slice().sort((a,b)=>a.date<b.date?-1:1);
+  const snap=[...H].reverse().find(x=>x.date<=d);
+  if(!snap){box.innerHTML=`<span style="font-size:12px;color:var(--text2)">${esc(d)} 之前沒有任何紀錄。</span>`;return;}
+  let html=`<div style="font-size:12px;line-height:1.7"><b style="color:var(--text)">${esc(snap.date)}</b>${snap.date!==d?`（${esc(d)} 當天沒紀錄，這是之前最近一筆）`:''}${snap.intraday?'（盤中）':''}${snap.backfilled?'（補登）':''}`+
+    `　總資產 <b style="color:var(--text)">${moneyFmt(snapTotal(snap))}</b>　市值 ${moneyFmt(snap.value)}　成本 ${moneyFmt(snap.cost)}　現金 ${snap.cash?moneyFmt(snap.cash):'—'}`+
+    `　未實現 <b class="${pnlCls(snap.pnl)}">${signedMoney(snap.pnl)}（${(+snap.pnlPct||0).toFixed(2)}%）</b>`+
+    (snap.realizedEst!=null?`　已實現估算 <span class="${pnlCls(snap.realizedEst)}">${signedMoney(snap.realizedEst)}</span>`:'　已實現估算 —（舊紀錄未存本金）')+
+    (snap.principal?`　本金 ${moneyFmt(snap.principal)}`:'')+`</div>`;
+  if(Array.isArray(snap.holdings)&&snap.holdings.length){
+    html+=`<div style="max-height:260px;overflow:auto"><table class="port-tbl"><thead><tr><th>代號</th><th>名稱</th><th>股數</th><th>成本價</th><th>當日價</th><th>損益</th><th>損益%</th></tr></thead><tbody>${
+      snap.holdings.map(h=>`<tr><td>${esc(h.code)}</td><td>${esc(h.name||'')}</td><td>${(+h.qty).toLocaleString()}</td><td>${h.cost}</td><td>${h.price}</td><td class="${pnlCls(h.pnl)}">${signedMoney(h.pnl)}</td><td class="${pnlCls(h.pnl)}">${(+h.pnlPct||0).toFixed(2)}%</td></tr>`).join('')
+    }</tbody></table></div>`;
+  }else{
+    html+='<div style="font-size:12px;color:var(--text2)">這筆是舊紀錄，沒有存當天持股明細（本次更新後的新紀錄才有）。</div>';
+  }
+  box.innerHTML=html;
+}
+// 入金／出金
+function renderFlows(){
+  const box=document.getElementById('flowList');if(!box) return;
+  const flows=(ledger.flows||[]).slice().sort((a,b)=>a.date<b.date?1:-1);
+  box.innerHTML=flows.length?`<table class="port-tbl"><thead><tr><th>日期</th><th>類型</th><th>金額</th><th>備註</th><th></th></tr></thead><tbody>${
+    flows.map(f=>`<tr><td>${esc(f.date)}</td><td class="${f.type==='out'?'red':'green'}">${f.type==='out'?'出金':'入金'}</td><td>${moneyFmt(+f.amount||0)}</td><td>${esc(f.note||'')}</td><td><button class="btn btn-warn" style="padding:2px 8px;font-size:11px" onclick="deleteFlow('${esc(f.id)}')">刪</button></td></tr>`).join('')
+  }</tbody></table>`:'<div style="font-size:12px;color:var(--text2)">尚無出入金紀錄。</div>';
+}
+function addFlow(){
+  const date=document.getElementById('flowDate').value||tpeNow().date;
+  const type=document.getElementById('flowType').value;
+  const amount=parseFloat(document.getElementById('flowAmount').value);
+  const note=document.getElementById('flowNote').value.trim();
+  if(!(amount>0)){alert('請填金額');return;}
+  ledger.flows=ledger.flows||[];
+  ledger.flows.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),date,type,amount:Math.round(amount),note});
+  saveLedger();renderFlows();renderHistory();
+  document.getElementById('flowAmount').value='';document.getElementById('flowNote').value='';
+  alert('已記錄。記得同步更新上方「本金」與「帳戶可用資金」，避免重複計算。');
+}
+function deleteFlow(id){
+  if(!confirm('刪除這筆出入金紀錄？')) return;
+  ledger.flows=(ledger.flows||[]).filter(f=>f.id!==id);
+  saveLedger();renderFlows();renderHistory();
+}
+// 補齊漏記：用共用資料 data/days 收盤價補缺口交易日（前提：期間持股未變）
+async function backfillSnapshots(btn){
+  if(!portfolio.length){alert('庫存為空');return;}
+  if(!ledger.history.length){alert('還沒有任何紀錄，請先「更新報價」記錄第一筆，再補齊之後漏記的日子。');return;}
+  if(!confirm('補齊漏記會用「目前持股＋目前成本」回推缺口交易日的損益。\n前提是這段期間持股和股數都沒有變；現金與本金沿用目前設定值。\n確定要補嗎？')) return;
+  const old=btn.textContent;btn.disabled=true;btn.textContent='補登中…';
+  try{
+    const idx=await sharedIndex();
+    if(!idx){alert('連不到共用資料（data/days），無法補登。');return;}
+    const have=new Set(ledger.history.map(x=>x.date));
+    const first=ledger.history.map(x=>x.date).sort()[0];
+    const days=[...idx.days].sort().filter(d=>d>=first&&!have.has(d));
+    if(!days.length){alert('沒有缺口，不用補。');return;}
+    const cashNow=Math.round(settledCash(parseFloat(document.getElementById('availableCash')?.value)||0));
+    const principal=parseFloat(document.getElementById('totalAsset')?.value)||0;
+    const cost=portfolio.reduce((a,h)=>a+h.cost*h.qty,0);
+    let added=0,skipped=0;
+    const queue=days.slice();
+    const one=async()=>{
+      while(queue.length){
+        const d=queue.shift();
+        try{
+          const day=await sharedDay(d);
+          const rows={...(day.tpex||{}),...(day.rows||{})};
+          const priced=portfolio.map(h=>({h,p:rows[h.code]?.[3]})).filter(x=>x.p>0);
+          if(priced.length<portfolio.length*0.8){skipped++;continue;}
+          const priceOf=h=>{const x=priced.find(y=>y.h===h);return x?x.p:h.cost;};
+          const value=portfolio.reduce((a,h)=>a+priceOf(h)*h.qty,0);
+          ledger.history.push({date:d,cost:Math.round(cost),value:Math.round(value),
+            pnl:Math.round(value-cost),pnlPct:cost>0?Math.round((value-cost)/cost*10000)/100:0,
+            cash:cashNow,n:portfolio.length,intraday:false,backfilled:true,at:new Date().toISOString(),
+            principal:principal>0?Math.round(principal):null,totalAssets:Math.round(value)+cashNow,
+            realizedEst:principal>0?Math.round(cost)+cashNow-Math.round(principal):null,
+            unrealized:Math.round(value-cost),
+            holdings:portfolio.map(h=>{const pr=priceOf(h),v=pr*h.qty,c=h.cost*h.qty;return {code:h.code,name:h.name||'',qty:h.qty,cost:h.cost,price:pr,value:Math.round(v),pnl:Math.round(v-c),pnlPct:c>0?Math.round((v-c)/c*10000)/100:0};})});
+          added++;
+        }catch(e){skipped++;}
+      }
+    };
+    await Promise.all([one(),one(),one(),one()]);
+    ledger.history.sort((a,b)=>a.date<b.date?-1:1);
+    ledger.history=ledger.history.slice(-2000);
+    saveLedger();renderHistory();
+    alert(`補登完成：新增 ${added} 天${skipped?`，跳過 ${skipped} 天（查不到足夠收盤價）`:''}。補登的紀錄在表格標「補登」。`);
+  }finally{btn.disabled=false;btn.textContent=old;}
+}
+// 備份匯出／匯入（含個人庫存損益，勿上傳公開 GitHub）
+function exportBackup(){
+  const settings={};MONEY_FIELDS.forEach(id=>{settings[id]=document.getElementById(id)?.value??'';});
+  const data={format:'josh-stock-backup',version:1,exportedAt:new Date().toISOString(),
+    portfolio,settings,ledger};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=`台股掃描器備份_${tpeNow().date}.json`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
+}
+async function importBackup(input){
+  const file=input.files?.[0];input.value='';
+  if(!file) return;
+  let data;
+  try{data=JSON.parse(await file.text());}catch(e){alert('檔案不是有效的 JSON，匯入取消。');return;}
+  if(data?.format!=='josh-stock-backup'||!Array.isArray(data.portfolio)||!data.ledger||!Array.isArray(data.ledger.history)){
+    alert('這不是台股掃描器的備份檔，匯入取消。');return;
+  }
+  if(!confirm(`匯入備份（匯出時間 ${data.exportedAt||'不明'}）會覆蓋目前的庫存、資金設定與全部損益紀錄，確定嗎？`)) return;
+  portfolio=data.portfolio;savePortfolio();
+  ledger={history:data.ledger.history||[],settle:Array.isArray(data.ledger.settle)?data.ledger.settle:[],
+    flows:Array.isArray(data.ledger.flows)?data.ledger.flows:[]};
+  saveLedger();
+  const s=data.settings||{};
+  loadingSettings=true;
+  MONEY_FIELDS.forEach(id=>{const el=document.getElementById(id);if(el&&s[id]!=null) el.value=s[id];});
+  loadingSettings=false;
+  saveMoneySettings();
+  renderSettle();renderPortfolio();renderHistory();renderFlows();
+  const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
+  alert('匯入完成。');
+}
 
 // ---- Excel（.xlsx）：不需外部套件，自己組 ZIP（不壓縮）＋ OOXML ----
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
@@ -3451,13 +3741,17 @@ function portfolioXlsxSheets(){
     hold.push(['含未實現損益','（股票現值＋現金）−本金','','','','','',Math.round(un),r2(un/principal*100),'','']);
   }
   hold.push([]);hold.push(['合計','','','','',Math.round(tc),Math.round(tv),Math.round(tv-tc),tc>0?r2((tv-tc)/tc*100):'','','']);
-  const hist=[['日期','持股數','總成本','市值','未實現損益','損益%','可用資金','盤中']];
-  ledger.history.forEach(x=>hist.push([x.date,x.n,x.cost,x.value,x.pnl,x.pnlPct,x.cash||'',x.intraday?'是':'']));
+  const hist=[['日期','持股數','總成本','市值','未實現損益','損益%','現金','總資產','本金','已實現估算','盤中','補登']];
+  ledger.history.forEach(x=>hist.push([x.date,x.n,x.cost,x.value,x.pnl,x.pnlPct,x.cash||'',snapTotal(x),x.principal||'',x.realizedEst??'',x.intraday?'是':'',x.backfilled?'是':'']));
+  const monthly=[['月份','月末日期','月末總資產','當月損益','當月淨入金','月末未實現損益','紀錄天數']];
+  monthlySummary(ledger.history,ledger.flows).slice().reverse().forEach(r=>monthly.push([r.month,r.endDate,r.totalAssets,r.pnl??'',r.netFlow||'',r.unrealized,r.days]));
+  const flowsSheet=[['日期','類型','金額','備註']];
+  (ledger.flows||[]).slice().sort((a,b)=>a.date<b.date?-1:1).forEach(f=>flowsSheet.push([f.date,f.type==='out'?'出金':'入金',+f.amount||0,f.note||'']));
   const cash=parseFloat(document.getElementById('availableCash')?.value)||0;
   const st=[['交割日','應付（買進）','應收（賣出）','當日淨額','累計後餘額','狀態']];
   computeSettle(ledger.settle,cash).forEach(r=>st.push([r.date,r.pay||0,r.recv||0,r.net,Math.round(r.balance),r.short?'交割款不足':'足夠']));
   st.push([]);st.push(['帳戶可用資金',cash]);
-  return [{name:'庫存明細',rows:hold,widths:[9,14,10,10,10,13,13,13,9,12,16]},{name:'盈虧走勢',rows:hist,widths:[12,8,14,14,14,9,14,6]},{name:'交割款',rows:st,widths:[14,14,14,13,14,12]}];
+  return [{name:'庫存明細',rows:hold,widths:[9,14,10,10,10,13,13,13,9,12,16]},{name:'盈虧走勢',rows:hist,widths:[12,8,14,14,14,9,14,14,14,14,6,6]},{name:'每月損益',rows:monthly,widths:[10,12,14,14,14,16,10]},{name:'出入金',rows:flowsSheet,widths:[12,8,14,20]},{name:'交割款',rows:st,widths:[14,14,14,13,14,12]}];
 }
 function exportPortfolioXlsx(){
   if(!portfolio.length&&!ledger.history.length){alert('沒有資料');return;}
@@ -4136,6 +4430,7 @@ async function startStandalone(){
   document.querySelectorAll('#listType option[value="twse_all"]').forEach(o=>o.textContent='全上市櫃＋ETF（手機較慢）');
   await loadPortfolio();
   await loadMoneySettings();
+  await loadLedger();
   renderPortfolio();
   switchTab('portfolio');
   if(!saFugleKey()&&!SA.get('src_hint_shown',false)){
