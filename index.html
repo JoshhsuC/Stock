@@ -2321,41 +2321,45 @@ function analyze(code,name,bars){
   const volR=c.volR,volEst=c.volT,vol=c.V[i];
   const sigs=[],warns=[];
   let score=0;
+  // [2026-12-19 Muse] 評分去重：趨勢組最高2.5、今日買點2.5、今日攻擊組最高2.5、
+  // 圖態最高1.5、KD/MACD最高1，合計10。10分＝今日買點＋攻擊＋趨勢全到位，當日可買進。
+  let trendScore=0,attackScore=0;
 
   // 1. 趨勢（頭頭高、底底高）
-  if(tr.state==='多頭'){score+=2;sigs.push({t:'多頭趨勢',c:'tg'});}
-  else if(tr.hh||tr.hl){score+=1;sigs.push({t:tr.hl?'底底高':'頭頭高',c:'ty'});}
+  if(tr.state==='多頭'){trendScore+=1.5;sigs.push({t:'多頭趨勢',c:'tg'});}
+  else if(tr.hh||tr.hl){trendScore+=0.75;sigs.push({t:tr.hl?'底底高':'頭頭高',c:'ty'});}
   else warns.push(tr.state==='空頭'?'空頭架構':'趨勢未確認');
   // 2. 均線排列
   const full=m5&&m10&&m20&&m60&&m5>m10&&m10>m20&&m20>m60,three3=m5&&m10&&m20&&m5>m10&&m10>m20;
-  if(full){score+=2;sigs.push({t:'4線多排',c:'tg'});}
-  else if(three3){score+=1;sigs.push({t:'3線多排',c:'ty'});}
+  if(full){trendScore+=1;sigs.push({t:'4線多排',c:'tg'});}
+  else if(three3){trendScore+=0.5;sigs.push({t:'3線多排',c:'ty'});}
   else warns.push('均線未多排');
   // 3. 月線
   const ma20Up=rising(c.ma20,i,3);
-  if(m20&&price>m20&&ma20Up){score+=1;sigs.push({t:'站上月線·向上',c:'tg'});}
-  else if(m20&&price>m20){score+=0.5;sigs.push({t:'站上MA20',c:'ty'});warns.push('MA20未向上');}
+  if(m20&&price>m20&&ma20Up){trendScore+=0.5;sigs.push({t:'站上月線·向上',c:'tg'});}
+  else if(m20&&price>m20){trendScore+=0.25;sigs.push({t:'站上MA20',c:'ty'});warns.push('MA20未向上');}
   else{if(m20) warns.push('跌破月線');if(!ma20Up) warns.push('MA20未向上');}
   // 4. 葛蘭碧買點（月線＋5日線，評分只給一次；[2026-12-18 Muse] Josh 決定：只有今日觸發才給分，舊的只標示）
-  if(gran.some(g=>g.age===0)||gran5.some(g=>g.age===0)) score+=1;
+  const buyToday=gran.some(g=>g.age===0)||gran5.some(g=>g.age===0);
+  if(buyToday) score+=2.5;
   gran.forEach(g=>sigs.push({t:g.label,c:'tb'}));gran5.forEach(g=>sigs.push({t:g.label,c:'tb'}));
   // 5. 攻擊紅K
   if(atk.attack){
-    score+=1;sigs.push({t:chgPct>=6.5?'長紅K >6.5%':atk.strong?'強勢紅K ≥3.5%':'攻擊紅K ≥2%',c:'tg'});
+    attackScore+=1;sigs.push({t:chgPct>=6.5?'長紅K >6.5%':atk.strong?'強勢紅K ≥3.5%':'攻擊紅K ≥2%',c:'tg'});
     if(atk.fullBody) sigs.push({t:'開低收高',c:'tg'});
-  }else if(red&&m5&&price>m5){score+=0.5;sigs.push({t:'紅K站上MA5',c:'ty'});}
+  }else if(red&&m5&&price>m5){attackScore+=0.5;sigs.push({t:'紅K站上MA5',c:'ty'});}
   // 6. 突破型態
   const brk=[];let brkToday=false; // [2026-12-18 Muse] 只有今日突破才給分，舊的只標示
   if(consBrk){brk.push(`突破盤整區(${consBrk.N}天)`+ageTag(consBrk.age));if(consBrk.age===0)brkToday=true;}
   if(desc){brk.push('突破下降切線'+ageTag(desc.age));if(desc.age===0)brkToday=true;}
   if(hb){brk.push((hb.black?'突破大量黑K(換手量)':'換手量·突破大量K')+(hb.at<i?`(${i-hb.at}天前)`:'(今日)'));if(hb.at===i)brkToday=true;}
   if(gap){brk.push('缺口之上續漲');brkToday=true;}
-  if(brkToday) score+=1;
+  if(brkToday) attackScore+=1;
   brk.forEach(t=>sigs.push({t,c:'to'}));
   // 7. 量能（v3）：進貨量＝5日均量2倍以上；攻擊量＝1.2倍以上且配合突破（盤整區／前高／下降切線）才算滿分
   const breakout=atk.attack||brkToday; // 量能滿分也要今日突破配合
-  if(volR>=2){score+=1;sigs.push({t:`進貨量×${volR.toFixed(1)}`,c:'tp'});}
-  else if(volR>=1.2){score+=breakout?1:0.5;sigs.push({t:`攻擊量×${volR.toFixed(1)}`,c:'tp'});}
+  if(volR>=2){attackScore+=1;sigs.push({t:`進貨量×${volR.toFixed(1)}`,c:'tp'});}
+  else if(volR>=1.2){attackScore+=breakout?1:0.5;sigs.push({t:`攻擊量×${volR.toFixed(1)}`,c:'tp'});}
   // 8. KD／MACD
   if(kv!=null&&dv!=null&&kp!=null&&dp!=null){
     if(kv>dv&&kp<=dp&&kv<80){score+=0.5;sigs.push({t:'KD黃金叉',c:'tb'});}
@@ -2402,10 +2406,10 @@ function analyze(code,name,bars){
   if(sty) pushGood('一星二陽');
   if(i>=3&&C[i]>C[i-1]&&C[i-1]>C[i-2]&&C[i]>O[i]&&C[i-1]>O[i-1]&&C[i-2]>O[i-2]) pushGood('三紅兵');
   good.forEach(t=>sigs.push({t,c:'to'}));
-  let bonus=Math.min(1.5,0.5*goodToday); // 加分只算今日觸發的圖態
-  if(div.bottom.length){bonus+=1;sigs.push({t:`底背離(${div.bottom.join('/')})`,c:'tg'});}
-  // v3：布林通道壓縮後爆量突破上軌 +1.5（不受圖態上限限制）
-  if(bb&&bb.breakout){bonus+=1.5;sigs.push({t:'布林壓縮後突破上軌·主升段發動',c:'tg'});}
+  let bonus=0.5*goodToday; // 加分只算今日觸發的圖態
+  if(div.bottom.length){bonus+=0.5;sigs.push({t:`底背離(${div.bottom.join('/')})`,c:'tg'});}
+  if(bb&&bb.breakout){bonus+=1;sigs.push({t:'布林壓縮後突破上軌·主升段發動',c:'tg'});}
+  bonus=Math.min(1.5,bonus); // 圖態組上限 1.5，不再疊加爆表
   // v3：飆股預備名單（只標示，不加分）
   if(surge) sigs.push({t:`🔥 飆股預備(均線差${surge.spread.toFixed(1)}%)`,c:'to'});
   // 買進時避開：高檔出貨量（5日均量2倍以上爆量且長黑、跌破前低或價平量增）。
@@ -2426,7 +2430,9 @@ function analyze(code,name,bars){
   }
   if(meta) warns.push(...meta.warnings);
 
-  const total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
+  score+=Math.min(2.5,trendScore)+Math.min(2.5,attackScore);
+  let total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
+  if(!buyToday&&!brkToday) total=Math.min(total,7);
   const period=classifyPeriod(c,tr,gran,atk,cons,desc,wb,lowMA60,div,{stopVol:!!sv,turnover:!!hb});
   // v3：長線三重篩選（日線 4 線多排＋週線 3 線多排；月線條件資料不足未檢查）
   if(period.includes('長')&&full&&weeklyBull(c)) sigs.push({t:'長線三重確認(日＋週)',c:'tg'});
