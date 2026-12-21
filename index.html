@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261221.18</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261221.19</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -2526,6 +2526,135 @@ function gapTags(c,tr){
   return out;
 }
 
+
+// [2026-12-21 Muse 修改(19)] RSI／布林通道／K線反轉組合標籤：只標籤不計分、不扣分、不過濾。
+// RSI（album6 書頁173~177）：6日與12日RSI（書：6/12交叉為買賣參考）、>80超買、<20超賣、
+//  50為多空分界（只標今日穿越50，避免狀態洗版，假設）、頂/底背離（沿用divergence的RSI判定）。
+//  書提醒強勢股RSI背離易失真，標籤加註。既有calcRSI(14)供評分/背離用，不動。
+// 布林（album6 書頁187~196）：中軌MA20、上下軌±2σ（母體標準差，沿用既有bollinger）。
+//  買4型中可事件化者：由下穿越下軌、由下穿越中軌、開口放大突破盤整；
+//  賣4型：由上穿越上軌、由上穿越中軌、開口放大跌破盤整。
+//  「中~上軌間多頭市場/中~下軌間空頭市場」是狀態，每檔必居其一，不標（避免洗版，假設）。
+//  觸上/下軌：收盤距軌≤0.5%或越軌（假設）；沿上軌：近3日收盤皆≥上軌×0.99（假設，強勢沿軌不急賣）。
+//  開口擴張：通道寬較5日前放大≥20%（假設）；收斂：通道寬≤6%（沿用既有壓縮門檻）。
+//  三軌同向：上下中軌皆較3日前同向（假設天數），只在開口擴張時合併標示。
+//  既有「布林壓縮後突破上軌」計分訊號已顯示時，不重複標觸上軌/開口突破。
+function indicatorTags(c,div,bb){
+  const {i,C}=c,out=[];
+  if(i<30) return out;
+  // ---- RSI ----
+  const r6=calcRSI(C,6),r12=calcRSI(C,12),a=r6[i],b=r12[i],ap=r6[i-1],bp=r12[i-1];
+  if(a!=null){
+    if(a>80) out.push({t:`RSI超買(${a.toFixed(0)})·易回檔`,warn:true});
+    else if(a<20) out.push({t:`RSI超賣(${a.toFixed(0)})·易反彈`,warn:false});
+    if(ap!=null&&bp!=null&&b!=null){
+      if(ap<=bp&&a>b) out.push({t:`RSI黃金交叉(6上穿12·${a.toFixed(0)})`,warn:false});
+      else if(ap>=bp&&a<b) out.push({t:`RSI死亡交叉(6下穿12·${a.toFixed(0)})`,warn:true});
+    }
+    if(ap!=null&&ap<50&&a>=50) out.push({t:`RSI站上50·轉偏多(${a.toFixed(0)})`,warn:false});
+    else if(ap!=null&&ap>50&&a<=50) out.push({t:`RSI跌破50·轉偏空(${a.toFixed(0)})`,warn:true});
+  }
+  if(div.top.includes('RSI')) out.push({t:'RSI頂背離·強勢股易失真勿單用',warn:true});
+  // RSI底背離既有「底背離(RSI)」加分訊號已顯示，不重複標
+  // ---- 布林通道 ----
+  const band=j=>{const m=c.ma20[j];if(j<19||m==null)return null;let s=0;for(let k=j-19;k<=j;k++)s+=(C[k]-m)**2;const sd=Math.sqrt(s/20);return{mid:m,up:m+2*sd,lo:m-2*sd,bw:m>0?4*sd/m:0};};
+  const B=band(i),Bp=band(i-1),B5=band(i-5),B3=band(i-3);
+  if(B&&Bp){
+    const squeezedBreak=bb&&bb.breakout;
+    let hi20=-Infinity,lo20=Infinity;for(let k=i-20;k<i;k++){hi20=Math.max(hi20,c.H[k]);lo20=Math.min(lo20,c.L[k]);}
+    const expanding=B5&&B5.bw>0&&B.bw>=B5.bw*1.2;
+    const railsUp=B3&&B.up>B3.up&&B.mid>B3.mid&&B.lo>B3.lo;
+    const railsDn=B3&&B.up<B3.up&&B.mid<B3.mid&&B.lo<B3.lo;
+    if(C[i-1]<=Bp.lo&&C[i]>B.lo) out.push({t:'布林：由下穿越下軌·低檔買點觀察',warn:false});
+    else if(C[i-1]>=Bp.up&&C[i]<B.up) out.push({t:'布林：由上穿越上軌·賣點觀察',warn:true});
+    if(C[i-1]<=Bp.mid&&C[i]>B.mid) out.push({t:'布林：由下穿越中軌·轉多觀察',warn:false});
+    else if(C[i-1]>=Bp.mid&&C[i]<B.mid) out.push({t:'布林：由上穿越中軌·轉弱觀察',warn:true});
+    if(expanding&&C[i]>hi20&&!squeezedBreak) out.push({t:`布林：開口放大突破盤整${railsUp?'·三軌向上':''}`,warn:false});
+    else if(expanding&&C[i]<lo20) out.push({t:`布林：開口放大跌破盤整${railsDn?'·三軌向下':''}`,warn:true});
+    else if(B.bw<=0.06) out.push({t:`布林：通道收斂(${(B.bw*100).toFixed(1)}%)·等突破方向`,warn:false});
+    // 觸軌/沿軌（穿越事件已標者不重複）
+    const crossedLo=C[i-1]<=Bp.lo&&C[i]>B.lo,crossedUp=C[i-1]>=Bp.up&&C[i]<B.up;
+    if(!crossedUp&&!squeezedBreak&&C[i]>=B.up*0.995){
+      let along=true;for(let k=i-2;k<=i;k++){const bk=band(k);if(!bk||C[k]<bk.up*0.99)along=false;}
+      out.push({t:along?'布林：沿上軌走·強勢不急賣':'布林：觸上軌·易回檔',warn:!along});
+    }else if(!crossedLo&&C[i]<=B.lo*1.005){
+      out.push({t:'布林：觸下軌·易反彈',warn:false});
+    }
+  }
+  return out;
+}
+// K線反轉組合（album2 書頁161~211）：只標今日完成者，位置先於型態。
+// 高檔＝pos60≥0.7或乖離≥5%或近10日漲≥10%；低檔鏡像（pos60≤0.3或乖離≤-5%或近10日跌≥10%），皆假設。
+// 雙K基本門檻：雙邊實體≥2%（書低檔基本型態≥3%，2%為假設放寬中長實體，待校準）。
+// 強弱序：貫穿/吞噬>強覆蓋(二分之一門檻，書)>母子懷抱>弱覆蓋>遭遇；同日只標最強一組。
+// 夜星/晨星（3K，中間變盤線實體≤1.2%沿用既有晨星/夜星判定）優先於雙K。
+// 變盤線單根：長影線≥實體2倍且≥全距1/2、全距≥2.5%（假設）；或十字（實體≤0.3%、全距≥2%，假設）。
+// 帶量加註：量比≥1.3帶量、≥2爆量（書：爆大量加強訊號；門檻假設）。
+// 弱訊號（遭遇/弱覆蓋/母子）加註再觀察1天（書）。3線反黑/反紅：收盤吃掉前3根低/高點（書）。
+function reversalTags(c){
+  const {i,O,H,L,C}=c,out=[];
+  if(i<25||c.V[i]<50) return out; // 量<50張流動性太低不判（假設，同缺口標籤）
+  const pos=pos60(c),run10=pct(C[i-1],C[i-11]);
+  const high=pos>=0.7||c.bias20>=5||run10>=10;
+  const low=pos<=0.3||c.bias20<=-5||run10<=-10;
+  if(!high&&!low) return out;
+  const bodyPct=j=>C[j-1]>0?Math.abs(C[j]-O[j])/C[j-1]*100:0;
+  const volTag=c.volR>=2?'·爆量':c.volR>=1.3?'·帶量':'';
+  const range=H[i]-L[i],body=Math.abs(C[i]-O[i]);
+  const upper=H[i]-Math.max(C[i],O[i]),lower=Math.min(C[i],O[i])-L[i];
+  const doji=range>0&&body/C[i]<=0.003&&range/C[i]>=0.02;
+  // 三K：夜星/晨星
+  if(high&&C[i]<O[i]&&bodyPct(i)>=2&&C[i-2]>O[i-2]&&bodyPct(i-2)>=2&&Math.abs(pct(C[i-1],O[i-1]))<=1.2&&Math.min(O[i-1],C[i-1])>=C[i-2]*0.995&&C[i]<(O[i-2]+C[i-2])/2){
+    out.push({t:`K線反轉：高檔夜星${volTag}`,warn:true});return out;
+  }
+  if(low&&C[i]>O[i]&&bodyPct(i)>=2&&C[i-2]<O[i-2]&&bodyPct(i-2)>=2&&Math.abs(pct(C[i-1],O[i-1]))<=1.2&&Math.max(O[i-1],C[i-1])<=C[i-2]*1.005&&C[i]>(O[i-2]+C[i-2])/2){
+    out.push({t:`K線反轉：低檔晨星${volTag}`,warn:false});return out;
+  }
+  // 雙K
+  const a=i-1;
+  if(high&&C[a]>O[a]&&bodyPct(a)>=2&&C[i]<O[i]&&bodyPct(i)>=2){
+    const depth=(C[a]-C[i])/(C[a]-O[a]); // 黑K深入紅K實體比例
+    let t=null;
+    if(O[i]>=C[a]*0.998&&C[i]<=O[a]) t='高檔長黑吞噬';
+    else if(C[i]<O[a]) t='高檔長黑貫穿';
+    else if(O[i]>=C[a]*0.998&&depth>=0.5) t='高檔長黑強覆蓋(烏雲罩頂)';
+    else if(O[i]>=C[a]*1.005&&C[i]>=C[a]*0.995) t='高檔長黑遭遇·弱訊號再觀察1天';
+    else if(O[i]>=C[a]*0.998&&depth>0) t='高檔長黑弱覆蓋·再觀察1天';
+    if(t){
+      let minL=Infinity;for(let k=i-3;k<i;k++)minL=Math.min(minL,L[k]);
+      if((t.includes('吞噬')||t.includes('貫穿'))&&C[i]<minL)t+='·3線反黑';
+      out.push({t:`K線反轉：${t}${volTag}`,warn:true});return out;
+    }
+  }
+  if(low&&C[a]<O[a]&&bodyPct(a)>=2&&C[i]>O[i]&&bodyPct(i)>=2){
+    const depth=(C[i]-C[a])/(O[a]-C[a]);
+    let t=null;
+    if(O[i]<=C[a]*1.002&&C[i]>=O[a]) t='低檔長紅吞噬';
+    else if(C[i]>O[a]) t='低檔長紅貫穿';
+    else if(O[i]<=C[a]*1.002&&depth>=0.5) t='低檔長紅強覆蓋(旭日東升)';
+    else if(O[i]<=C[a]*0.995&&C[i]<=C[a]*1.005) t='低檔長紅遭遇·弱訊號再觀察1天';
+    else if(O[i]<=C[a]*1.002&&depth>0) t='低檔長紅弱覆蓋·再觀察1天';
+    if(t){
+      let maxH=-Infinity;for(let k=i-3;k<i;k++)maxH=Math.max(maxH,H[k]);
+      if((t.includes('吞噬')||t.includes('貫穿'))&&C[i]>maxH)t+='·3線反紅';
+      out.push({t:`K線反轉：${t}${volTag}`,warn:false});return out;
+    }
+  }
+  // 母子懷抱：母線實體≥3%（假設），子線小實體≤1%（假設）且高低點被母線包住
+  if(bodyPct(a)>=3&&bodyPct(i)<=1&&H[i]<=H[a]&&L[i]>=L[a]){
+    const childDoji=body/C[i]<=0.003;
+    if(high&&C[a]>O[a]&&(C[i]<=O[i]||childDoji)){out.push({t:`K線反轉：高檔母子懷抱${childDoji?'·子線變盤線加強':''}·再觀察1天${volTag}`,warn:true});return out;}
+    if(low&&C[a]<O[a]&&(C[i]>=O[i]||childDoji)){out.push({t:`K線反轉：低檔母子懷抱${childDoji?'·子線變盤線加強':''}·再觀察1天${volTag}`,warn:false});return out;}
+  }
+  // 單根變盤線
+  if(high&&range/C[i]>=0.025&&((upper>=2*body&&upper>=0.5*range)||doji)){
+    out.push({t:`K線反轉：高檔變盤線·止漲觀察${volTag}`,warn:true});
+  }else if(low&&range/C[i]>=0.025&&((lower>=2*body&&lower>=0.5*range)||doji)){
+    out.push({t:`K線反轉：低檔變盤線·止跌觀察${volTag}`,warn:false});
+  }
+  return out;
+}
+
 function analyze(code,name,bars){
   if(!bars||bars.length<30) return null;
   const c=ctxOf(bars),{i,C,O,H,L}=c;
@@ -2657,6 +2786,8 @@ function analyze(code,name,bars){
   const elim=eliminationTags(c,tr,div); // [2026-12-21 Muse] 淘汰法警示：只標籤，不計分/不扣分/不過濾
   elim.forEach(t=>warns.push('⚠淘汰法：'+t));
   gapTags(c,tr).forEach(g=>{if(g.warn)warns.push(g.t);else sigs.push({t:g.t,c:'tb'});}); // [2026-12-21 Muse] 缺口標籤：只標籤，不計分/不扣分/不過濾
+  indicatorTags(c,div,bb).forEach(g=>{if(g.warn)warns.push(g.t);else sigs.push({t:g.t,c:'tb'});}); // [2026-12-21 Muse] RSI/布林標籤：只標籤，不計分/不扣分/不過濾
+  reversalTags(c).forEach(g=>{if(g.warn)warns.push(g.t);else sigs.push({t:g.t,c:'tb'});}); // [2026-12-21 Muse] K線反轉標籤：只標籤，不計分/不扣分/不過濾
 
   score+=Math.min(2.5,trendScore)+Math.min(2.5,attackScore);
   let total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
