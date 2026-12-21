@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261220.16</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261221.17</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -2355,6 +2355,74 @@ function analyzeMarket(bars){
 //   賣出訊號（頂背離、破線、死亡交叉、正乖離過熱…）只用在庫存診斷 exitDiagnosis
 // ============================================================
 function stopLossPctValue(){const v=parseFloat(document.getElementById('stopLossPct')?.value);return v>0?v:5;}
+
+// [2026-12-21 Muse 修改(17)] 朱家泓淘汰法 11 種避開做多狀況（album7 p-34~37）：
+// 只標籤不計分、不扣分、不過濾。書上沒給數字的門檻為 Muse 假設，待 Josh 校準：
+//  1 底部尚未走出：趨勢非多頭 且 均線未3線多排 且 收盤在MA20之下（假設，避免剛轉強誤觸）
+//  2 重壓不過且跌破MA5：3線多排、收盤<MA5、近60日高點在現價上方0~5%（假設）
+//  3 上漲一波後趨勢不明確：近20日曾漲≥15%（假設）、趨勢盤整、近10日區間寬≤12%（假設）
+//  4 沒有量能：站上MA20、近5日漲≥3%（假設「上漲行進」）但近3日均量<20日均量×0.8（假設），或價量頂背離
+//  5 大幅上漲過高：近120日（資料上限）最高/最低≥2倍（書：漲1倍以上）、現價仍≥最低×1.8（假設）且趨勢盤整
+//  6 遇壓力大量長黑：近10日內≥2次（假設「多次」）黑K實體≥3%、量≥20日均量×1.8（假設）、高點逼近近60日高點3%內（假設）
+//  7 MACD/KD背離：頭頭低 且 頂背離含MACD或KD
+//  8 三大法人連續賣超：掃描器無法人資料，未實作本體；代理＝大量賣壓（今日長黑爆量，或連3黑且均量≥20日均量×1.5，假設），標籤註明代理
+//  9 頻頻爆大量股價不強：近10日≥3天（假設）量≥20日均量×2 且 10日漲幅≤3%（假設）
+// 10 看不懂：主觀判斷無法計算，未實作本體；代理＝趨勢盤整且MA5/10/20糾結（極差≤1%，假設）且近10日區間寬≤8%（假設），標籤註明代理
+// 11 只有基本面沒有技術面：掃描器無基本面資料，未實作，不產生標籤
+function eliminationTags(c,tr,div){
+  const {i,C,O,H,L,V}=c,out=[];
+  if(i<25) return out;
+  const m5=c.ma5[i],m10=c.ma10[i],m20=c.ma20[i],price=C[i];
+  const three3=m5&&m10&&m20&&m5>m10&&m10>m20;
+  const avgV=(a,b)=>{let s=0,n=0;for(let j=Math.max(0,a);j<=b;j++){s+=V[j];n++;}return n?s/n:0;};
+  const rangeW=(a,b)=>{let hi=-Infinity,lo=Infinity;for(let j=Math.max(0,a);j<=b;j++){hi=Math.max(hi,H[j]);lo=Math.min(lo,L[j]);}return lo>0?(hi-lo)/lo*100:0;};
+  let hi60=-Infinity;for(let j=Math.max(0,i-60);j<i;j++) hi60=Math.max(hi60,H[j]);
+  // 1
+  if(tr.state!=='多頭'&&!three3&&m20&&price<m20) out.push('底部尚未走出');
+  // 2
+  if(three3&&m5&&price<m5&&hi60>price&&pct(hi60,price)<=5) out.push('重壓不過且跌破MA5');
+  // 3
+  if(tr.state==='盤整'&&i>=20){
+    let mx=-Infinity;for(let j=i-20;j<=i;j++) mx=Math.max(mx,C[j]);
+    if(pct(mx,C[i-20])>=15&&rangeW(i-9,i)<=12) out.push('上漲一波後趨勢不明確');
+  }
+  // 4
+  if(c.v20>0&&m20&&price>m20&&pct(C[i],C[i-5])>=3&&(avgV(i-2,i)<0.8*c.v20||div.pvTop)) out.push('沒有量能');
+  // 5
+  {
+    let hi=-Infinity,lo=Infinity;for(let j=Math.max(0,i-119);j<=i;j++){hi=Math.max(hi,H[j]);lo=Math.min(lo,L[j]);}
+    if(lo>0&&hi/lo>=2&&price>=lo*1.8&&tr.state==='盤整') out.push('大幅上漲過高');
+  }
+  // 6
+  if(c.v20>0&&hi60>0){
+    let cnt=0;
+    for(let j=i-9;j<=i;j++){if(j<1)continue;
+      if(C[j]<O[j]&&pct(O[j],C[j])>=3&&V[j]>=1.8*c.v20&&H[j]>=hi60*0.97) cnt++;}
+    if(cnt>=2) out.push('遇壓力大量長黑');
+  }
+  // 7
+  if(tr.lh&&div.top.some(t=>t==='MACD'||t==='KD')) out.push('MACD/KD背離');
+  // 8 代理
+  {
+    const longBlack=C[i]<O[i]&&pct(O[i],C[i])>=3;
+    const black3=C[i]<O[i]&&C[i-1]<O[i-1]&&C[i-2]<O[i-2];
+    if((longBlack&&c.volR>=2&&c.chg<=-3)||(black3&&c.v20>0&&avgV(i-2,i)>=1.5*c.v20&&C[i]<C[i-3]))
+      out.push('大量賣壓(法人連續賣超未實作·代理)');
+  }
+  // 9
+  if(c.v20>0&&i>=10){
+    let cnt=0;for(let j=i-9;j<=i;j++) if(V[j]>=2*c.v20) cnt++;
+    if(cnt>=3&&pct(C[i],C[i-10])<=3) out.push('頻頻爆大量股價不強');
+  }
+  // 10 代理
+  if(tr.state==='盤整'&&m5&&m10&&m20){
+    const mx=Math.max(m5,m10,m20),mn=Math.min(m5,m10,m20);
+    if(mn>0&&(mx-mn)/mn<=0.01&&rangeW(i-9,i)<=8) out.push('趨勢未明·均線糾結(看不懂未實作·代理)');
+  }
+  // 11 未實作（無基本面資料），不產生標籤
+  return out;
+}
+
 function analyze(code,name,bars){
   if(!bars||bars.length<30) return null;
   const c=ctxOf(bars),{i,C,O,H,L}=c;
@@ -2483,6 +2551,8 @@ function analyze(code,name,bars){
 
   }
   if(meta) warns.push(...meta.warnings);
+  const elim=eliminationTags(c,tr,div); // [2026-12-21 Muse] 淘汰法警示：只標籤，不計分/不扣分/不過濾
+  elim.forEach(t=>warns.push('⚠淘汰法：'+t));
 
   score+=Math.min(2.5,trendScore)+Math.min(2.5,attackScore);
   let total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
@@ -2495,7 +2565,7 @@ function analyze(code,name,bars){
   return{code,name,price,open:O[i],chgPct,vol,volEst,volR,m5,m10,m20,m60,bias20:c.bias20,
     dif:difV,dea:deaV,hist:histV,K:kv,D:dv,score:total,sigs,warns,isBull:tr.state==='多頭',
     lastDate:bars[i].date,meta,period,gran,gran5,granSell,ma20Slope:ma20Slope(c),good,bad,div,ef,trend:tr.state,
-    entry:price,stop,stopPct:(price-stop)/price*100};
+    entry:price,stop,stopPct:(price-stop)/price*100,elim};
 }
 
 // ============================================================
