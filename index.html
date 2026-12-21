@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261221.17</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261221.18</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -2423,6 +2423,109 @@ function eliminationTags(c,tr,div){
   return out;
 }
 
+// [2026-12-21 Muse 修改(18)] 朱家泓缺口篇（album7 p-01~26）標籤：只標籤不計分、不扣分、不過濾。
+// 偵測近5日向上缺口（L>H前日）/向下缺口（H<L前日），開口≥0.2%（假設，濾跳動雜訊；
+// 既有 gapUp/lowIsland 亦用0.2%）。開口>10.5%超出漲跌幅限制，疑除權息/分割未還原，不標。
+// 依缺口當日位置分類（書上沒給數字的門檻為 Muse 假設，待 Josh 校準）：
+//  向上：島型反轉(底)／打底突破(前20日區間寬≤15%假設且收盤破前20日高)／
+//        跌深反彈(前20日跌≥10%假設且在MA20下；過MA20加註打底觀察)／
+//        竭盡疑似(位置≥85%且前20日漲≥20%，假設；須回補/量縮才確認，故只標疑似)／
+//        上漲行進(站上上揚MA20；逃逸/量測缺口與一般行進缺口無法可靠區分，合併標示)／普通·區域(盤整中)
+//  向下鏡像：島型反轉(頭)／做頭跌破／漲多回檔／竭盡疑似／下跌行進／普通·區域
+// 支撐/壓力四級（album7 p-15~17）：向上缺口看收盤守上高/跌破上高/進入缺口區(破上沿)/
+//  跌破下沿；向下鏡像。帶量＝缺口日量≥前20日均量×1.3（書攻擊量門檻），無量支撐弱。
+// 3天內回補（album7 p-05/p-10）：缺口後3日內（含第3天）盤中回補且回補發生在近2日內，
+//  警示假突破/假跌破。真封口＝大量(≥1.3倍，假設)實體反向K收盤封口；假封口＝長影線
+//  (影線≥實體，假設)或反向大量K或量縮(<0.8倍，假設)；其餘標回補真假未明。
+// 3日2缺口（album7 p-23~24）：近3日同向缺口≥2個（書另要求連3根同向K，標籤加註是否符合）。
+// 隱形缺口（album7 p-25）：今日開盤跳空≥2%（假設）且盤中未回補前收、但非真缺口。
+// 未實作：除權息缺口辨識（資料未還原，僅以>10.5%開口排除）、量測目標價、
+//  缺口上長紅橫盤發動日（1/3/5/8/13日）、上下缺口夾擊方向判讀。
+function gapTags(c,tr){
+  const {i,O,H,L,C,V}=c,out=[];
+  if(i<25) return out;
+  const avgV=(a,b)=>{let s=0,n=0;for(let j=Math.max(0,a);j<=b;j++){s+=V[j];n++;}return n?s/n:0;};
+  const gapAt=j=>{ // 回傳 {dir:'up'|'down',size%} 或 null；缺口日量<50張（假設）流動性太低不判
+    if(j<1||V[j]<50) return null;
+    if(L[j]>H[j-1]*1.002){const s=pct(L[j],H[j-1]);return s<=10.5?{dir:'up',size:s}:null;}
+    if(H[j]<L[j-1]*0.998){const s=pct(L[j-1],H[j]);return s<=10.5?{dir:'down',size:s}:null;}
+    return null;
+  };
+  const posAt=(j,price)=>{let hi=-Infinity,lo=Infinity;for(let k=Math.max(0,j-60);k<j;k++){hi=Math.max(hi,H[k]);lo=Math.min(lo,L[k]);}return hi>lo?(price-lo)/(hi-lo):0.5;};
+  const rangeAt=(j,N)=>{let hi=-Infinity,lo=Infinity;for(let k=Math.max(0,j-N);k<j;k++){hi=Math.max(hi,H[k]);lo=Math.min(lo,L[k]);}return{hi,lo,w:lo>0?(hi-lo)/lo*100:0};};
+  const classify=(j,dir)=>{
+    const pos=posAt(j,C[j-1]),r20=j>=20?pct(C[j-1],C[j-20]):0,rg=rangeAt(j,20);
+    const m20=c.ma20[j-1],m20up=m20!=null&&c.ma20[j-4]!=null&&m20>c.ma20[j-4];
+    // 島型：反向缺口在前20日內、島區間未越過反向缺口外緣
+    for(let g1=j-2;g1>=Math.max(1,j-20);g1--){
+      const g=gapAt(g1);if(!g||g.dir===dir||g.size<1) continue;
+      let ok=true;
+      for(let k=g1;k<j;k++){if(dir==='up'&&H[k]>=L[g1-1])ok=false;if(dir==='down'&&L[k]<=H[g1-1])ok=false;}
+      if(ok&&gapAt(j)&&gapAt(j).size>=1&&((dir==='up'&&pos<=0.25&&r20<=-10)||(dir==='down'&&pos>=0.75&&r20>=10))) return dir==='up'?'島型反轉(底)':'島型反轉(頭)';
+      break;
+    }
+    if(dir==='up'){
+      if(pos>=0.85&&r20>=20) return '竭盡缺口疑似';
+      if(rg.w<=15&&C[j]>rg.hi&&pos<=0.75) return '打底突破缺口';
+      if(r20<=-10&&m20&&C[j-1]<m20) return C[j]>m20?'跌深反彈缺口·過月線打底觀察':'跌深反彈缺口';
+      if(m20&&C[j-1]>m20&&m20up) return '上漲行進缺口';
+      return '普通·區域缺口';
+    }else{
+      if(pos<=0.15&&r20<=-20) return '竭盡缺口疑似';
+      if(rg.w<=15&&C[j]<rg.lo&&pos>=0.25) return '做頭跌破缺口';
+      if(r20>=10&&m20&&C[j-1]>m20) return C[j]<m20?'漲多回檔缺口·破月線警戒':'漲多回檔缺口';
+      if(m20&&C[j-1]<m20&&!m20up) return '下跌行進缺口';
+      return '普通·區域缺口';
+    }
+  };
+  // 近10日缺口，取最近一個向上與最近一個向下分別標示（避免洗版）
+  const recent={up:null,down:null};
+  for(let j=i;j>=Math.max(1,i-5);j--){const g=gapAt(j);if(g&&!recent[g.dir])recent[g.dir]={j,...g};}
+  for(const dir of ['up','down']){
+    const g=recent[dir];if(!g)continue;
+    const j=g.j,age=i-j,up=dir==='up';
+    const edge=up?H[j-1]:L[j-1]; // 缺口下沿(向上)/上沿(向下)
+    let fillDay=-1;
+    for(let k=j;k<=i;k++){if(up?L[k]<=edge:H[k]>=edge){fillDay=k;break;}}
+    const cls=classify(j,dir);
+    const vBase=avgV(j-20,j-1),vR=vBase>0?V[j]/vBase:0;
+    const volTag=vR>=1.3?'帶量':vR>0&&vR<0.8?'無量·支撐壓力弱':'';
+    const ageTag=age===0?'今日':`第${age}天`;
+    const warnCls=/竭盡|做頭|下跌行進|島型反轉\(頭\)/.test(cls)||(!up&&cls!=='竭盡缺口疑似');
+    if(fillDay<0&&cls!=='普通·區域缺口'){ // 普通缺口技術意義不大（album7 p-04），未回補不標
+      // 未回補＋四級支撐/壓力現況（以今日收盤判）
+      let grade='';
+      if(up) grade=C[i]>=H[j]?'守上高·支撐最強':C[i]>=L[j]?'跌破上高·轉弱':'進入缺口區·多空拉鋸';
+      else grade=C[i]<=L[j]?'守下底·壓力最強':C[i]<=H[j]?'突破下底·轉弱':'進入缺口區·多空拉鋸';
+      out.push({t:`缺口：${up?'向上':'向下'}${cls}·未回補(${ageTag})·${grade}${volTag?'·'+volTag:''}`,warn:warnCls});
+    }else if(i-fillDay<=2&&(fillDay-j<=3||((up?C[fillDay]<O[fillDay]&&C[fillDay]<=edge:C[fillDay]>O[fillDay]&&C[fillDay]>=edge)&&(avgV(fillDay-20,fillDay-1)>0&&V[fillDay]/avgV(fillDay-20,fillDay-1)>=1.3)))){
+      // 近2日內回補才標（舊回補不洗版）；3天內回補警示假突破/假跌破
+      const within3=fillDay-j<=3;
+      const k=fillDay,body=Math.abs(C[k]-O[k]);
+      const shadow=up?Math.min(O[k],C[k])-L[k]:H[k]-Math.max(O[k],C[k]);
+      const kvBase=avgV(k-20,k-1),kvR=kvBase>0?V[k]/kvBase:0;
+      const sealBody=up?(C[k]<O[k]&&C[k]<=edge):(C[k]>O[k]&&C[k]>=edge);
+      const seal=sealBody&&kvR>=1.3?'真封口':(shadow>=body&&body>0)||(up?C[k]>O[k]:C[k]<O[k])||kvR<0.8?'假封口疑似':'回補·真假未明';
+      out.push({t:`${within3?'⚠缺口3天內回補':'缺口回補'}：${up?'向上':'向下'}${cls}(${ageTag}缺口·第${fillDay-j}天回補)·${seal}${within3?(up?'·防假突破':'·防假跌破'):''}`,warn:true});
+    }
+  }
+  // 3日2缺口
+  for(const dir of ['up','down']){
+    let cnt=0;for(let j=i-2;j<=i;j++){const g=gapAt(j);if(g&&g.dir===dir&&g.size>=0.5)cnt++;} // 開口≥0.5%假設
+    if(cnt>=2){
+      const sameK=dir==='up'?(C[i]>O[i]&&C[i-1]>O[i-1]&&C[i-2]>O[i-2]):(C[i]<O[i]&&C[i-1]<O[i-1]&&C[i-2]<O[i-2]);
+      const hiPos=posAt(i,C[i])>=0.85,loPos=posAt(i,C[i])<=0.15;
+      out.push({t:`缺口：${dir==='up'?'向上':'向下'}3日2缺口${sameK?'·連3'+(dir==='up'?'紅':'黑')+'K':''}${dir==='up'&&hiPos?'·高檔警戒回補':dir==='down'&&loPos?'·低檔警戒反彈':''}`,warn:dir==='down'||hiPos});
+    }
+  }
+  // 隱形缺口（今日開盤跳空、盤中未回補前收、非真缺口）
+  if(!gapAt(i)&&C[i-1]>0){
+    if(O[i]>=C[i-1]*1.02&&L[i]>C[i-1]) out.push({t:'缺口：向上隱形缺口·下方支撐',warn:false});
+    else if(O[i]<=C[i-1]*0.98&&H[i]<C[i-1]) out.push({t:'缺口：向下隱形缺口·上方壓力',warn:true});
+  }
+  return out;
+}
+
 function analyze(code,name,bars){
   if(!bars||bars.length<30) return null;
   const c=ctxOf(bars),{i,C,O,H,L}=c;
@@ -2553,6 +2656,7 @@ function analyze(code,name,bars){
   if(meta) warns.push(...meta.warnings);
   const elim=eliminationTags(c,tr,div); // [2026-12-21 Muse] 淘汰法警示：只標籤，不計分/不扣分/不過濾
   elim.forEach(t=>warns.push('⚠淘汰法：'+t));
+  gapTags(c,tr).forEach(g=>{if(g.warn)warns.push(g.t);else sigs.push({t:g.t,c:'tb'});}); // [2026-12-21 Muse] 缺口標籤：只標籤，不計分/不扣分/不過濾
 
   score+=Math.min(2.5,trendScore)+Math.min(2.5,attackScore);
   let total=Math.max(0,Math.min(10,Math.round((score+bonus-penalty)*10)/10));
