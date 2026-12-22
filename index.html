@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261221.19</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261222.20</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -388,8 +388,8 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       </div>
       <div class="money-field">
         <label>帳戶可用資金（元）</label>
-        <input type="number" id="availableCash" placeholder="e.g. 800000" oninput="updateMoneySummary()">
-        <div class="hint">券商帳戶目前剩餘現金</div>
+        <input type="number" id="availableCash" placeholder="e.g. 800000" oninput="updateMoneySummary()" onchange="applyDueSettlementsUI()">
+        <div class="hint">券商帳戶目前剩餘現金（交割日到會自動套用下方交割款增減，不用手動改；股息/利息入帳才需手動修正）</div>
       </div>
       <div class="money-field">
         <label>單筆停損比例（%）</label>
@@ -407,7 +407,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
 
   <!-- 近 3 日交割款 -->
   <div class="card">
-    <div class="card-title">💵 近 3 日交割款 <span style="font-size:10px;font-weight:400">（照券商 App 的「交割款」填；以上方「帳戶可用資金」當作交割戶餘額逐日累計）</span></div>
+    <div class="card-title">💵 交割款（連動可用資金） <span style="font-size:10px;font-weight:400">（照券商 App 的「交割款」填；交割日早上已扣款，開啟頁面或記錄損益前會自動把到期交割套進上方「帳戶可用資金」，不用手動改）</span></div>
     <div id="settleBox"></div>
     <div id="settleWarn" style="margin-top:8px;font-size:13px"></div>
   </div>
@@ -450,7 +450,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
     </div>
     <div id="histDayBox" style="margin-top:6px"></div>
     <div style="margin-top:12px;font-size:12px"><b>💸 入金／出金紀錄</b>
-      <span style="font-size:10px;color:var(--text2)">用來把新投入／領出的錢從損益中扣除；記錄後請同步更新上方「本金」與「帳戶可用資金」，避免重複計算。</span>
+      <span style="font-size:10px;color:var(--text2)">用來把新投入／領出的錢從損益中扣除；新增後會自動連動上方「本金」與「帳戶可用資金」（有填才連動，未填請先填），不用自己同步改。</span>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">
         <input type="date" id="flowDate">
         <select id="flowType"><option value="in">入金</option><option value="out">出金</option></select>
@@ -3592,18 +3592,24 @@ async function loadMoneySettings(){
   });
   updateMoneySummary();
   loadingSettings=false;
+  moneyLoaded=true;applyDueSettlementsUI();
 }
 
 // ============================================================
 // 盈虧走勢與交割款（ledger：伺服器版存帳號裡，單機版存瀏覽器）
 // ============================================================
-let ledger={history:[],settle:[],flows:[]},histTableOpen=false,histHover=null,histRange='all',histBenchKey='';
+let ledger={history:[],settle:[],flows:[],settleLinkSince:null,lastSettleAdjust:null},histTableOpen=false,histHover=null,histRange='all',histBenchKey='';
+let moneyLoaded=false,ledgerLoaded=false;
 async function loadLedger(){
   let d={};
   try{d=MODE==='standalone'?{data:SA.get('ledger',{})}:await api('/api/data/ledger');}catch(e){console.warn('盈虧紀錄',e);}
   const v=d.data||{};
-  ledger={history:Array.isArray(v.history)?v.history:[],settle:Array.isArray(v.settle)?v.settle:[],flows:Array.isArray(v.flows)?v.flows:[]};
+  ledger={history:Array.isArray(v.history)?v.history:[],settle:Array.isArray(v.settle)?v.settle:[],flows:Array.isArray(v.flows)?v.flows:[],
+    settleLinkSince:v.settleLinkSince||null,lastSettleAdjust:v.lastSettleAdjust||null};
+  normalizeSettleLedger(ledger,tpeNow().date);
+  ledgerLoaded=true;
   renderSettle();renderHistory();renderFlows();
+  applyDueSettlementsUI();
 }
 let saveLedgerTimer=null;
 function saveLedger(){
@@ -3613,73 +3619,158 @@ function saveLedger(){
     api('/api/data/ledger',{method:'PUT',body:{data:ledger}}).catch(e=>console.error('盈虧紀錄儲存失敗',e));
   },500);
 }
+// ---- 交割連動 [2026-12-22 Muse]：到期交割自動套進可用資金，絕不重複扣 ----
+// 每列 {id,date,pay,recv,applied,appliedAt,legacy}；ledger.settleLinkSince=啟用日，lastSettleAdjust=最近調整
+const settleId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+// 正規化：第一次啟用記啟用日；啟用前已過期且無狀態欄位的舊列標 legacy 已入帳、不調整（假設已手動反映）
+function normalizeSettleLedger(L,today){
+  if(!L.settleLinkSince) L.settleLinkSince=today;
+  L.settle=(Array.isArray(L.settle)?L.settle:[]).filter(r=>r&&r.date).map(r=>{
+    const row={id:r.id||settleId(),date:r.date,pay:Math.max(0,+r.pay||0),recv:Math.max(0,+r.recv||0),
+      applied:!!r.applied,appliedAt:r.appliedAt||null,legacy:!!r.legacy};
+    if(r.applied===undefined&&row.date<L.settleLinkSince){row.applied=true;row.legacy=true;row.appliedAt=today;}
+    return row;
+  });
+  return L;
+}
+// 到期套用（純計算）：cash=null 代表可用資金未填 -> 不套用、blocked；回傳 {cash,adjustment,blocked,appliedCount}
+function applyDueSettlements(L,cash,today){
+  normalizeSettleLedger(L,today);
+  const due=L.settle.filter(r=>!r.applied&&!r.legacy&&r.date<=today);
+  if(!due.length) return {cash,adjustment:null,blocked:false,appliedCount:0};
+  if(cash==null||!Number.isFinite(cash)) return {cash,adjustment:null,blocked:true,appliedCount:0};
+  const pay=due.reduce((a,r)=>a+r.pay,0),recv=due.reduce((a,r)=>a+r.recv,0),net=recv-pay;
+  const before=Math.round(cash),after=Math.round(cash+net);
+  due.forEach(r=>{r.applied=true;r.appliedAt=today;});
+  let adjustment=null;
+  if(pay>0||recv>0){adjustment={date:today,pay:Math.round(pay),recv:Math.round(recv),net:Math.round(net),before,after};L.lastSettleAdjust=adjustment;}
+  return {cash:after,adjustment,blocked:false,appliedCount:due.length};
+}
+// 交割後現金：可用資金 ＋ 尚未入帳（未交割）應收 − 應付；已入帳列已反映在可用資金，不再加減
+function settledCashOf(L,cash){
+  return (L.settle||[]).filter(r=>!r.applied).reduce((a,r)=>a+(+r.recv||0)-(+r.pay||0),cash);
+}
+// 出入金連動（純計算）：fields={principal,cash}，null=未填不連動；sign=+1 新增、-1 刪除還原
+function flowLinkAdjust(fields,type,amount,sign){
+  const delta=(type==='out'?-1:1)*amount*sign;let linked=false;const out={...fields};
+  if(out.principal!=null&&Number.isFinite(out.principal)){out.principal=Math.round(out.principal+delta);linked=true;}
+  if(out.cash!=null&&Number.isFinite(out.cash)){out.cash=Math.round(out.cash+delta);linked=true;}
+  return {fields:out,linked};
+}
+const fieldNum=id=>{const v=document.getElementById(id)?.value;return v==null||String(v).trim()===''?null:parseFloat(v);};
+// UI 套用：開啟頁面（資金+帳本都載入後）、可用資金改完、記錄快照前呼叫
+function applyDueSettlementsUI(){
+  if(!moneyLoaded||!ledgerLoaded) return null;
+  const res=applyDueSettlements(ledger,fieldNum('availableCash'),tpeNow().date);
+  if(res.appliedCount>0){
+    document.getElementById('availableCash').value=res.cash;
+    saveMoneySettings();saveLedger();
+    const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
+    renderSettle();
+  }else if(res.blocked){
+    renderSettle();
+  }
+  return res;
+}
 const moneyFmt=n=>(n<0?'-':'')+'$'+Math.round(Math.abs(n)).toLocaleString();
 function nextWeekdays(from,n){
   const out=[],d=new Date(from+'T12:00:00Z');
   while(out.length<n){const w=d.getUTCDay();if(w&&w<6) out.push(d.toISOString().slice(0,10));d.setUTCDate(d.getUTCDate()+1);}
   return out;
 }
-// 交割款：保留今天以後的列，補滿 3 列（日期預設為今天起的平日，可自行修改）
+// 交割款列：未入帳列可編輯（自動補滿 3 個未來平日空列），已入帳列唯讀顯示狀態；已入帳只保留最近 30 列
 function settleRows(){
   const today=tpeNow().date;
-  let rows=ledger.settle.filter(r=>r.date>=today);
-  for(const d of nextWeekdays(today,6)){if(rows.length>=3) break;if(!rows.some(r=>r.date===d)) rows.push({date:d,pay:0,recv:0});}
-  rows.sort((a,b)=>a.date<b.date?-1:1);
+  let rows=ledger.settle.slice();
+  const future=rows.filter(r=>!r.applied&&r.date>=today);
+  for(const d of nextWeekdays(today,10)){
+    if(future.length>=3) break;
+    if(!rows.some(r=>r.date===d&&!r.applied)){const row={id:settleId(),date:d,pay:0,recv:0,applied:false,appliedAt:null,legacy:false};rows.push(row);future.push(row);}
+  }
+  const applied=rows.filter(r=>r.applied).sort((a,b)=>a.date<b.date?1:-1).slice(0,30);
+  rows=rows.filter(r=>!r.applied).concat(applied).sort((a,b)=>a.date<b.date?-1:1);
+  ledger.settle=rows;
   return rows;
 }
-// 交割後現金：可用資金 ＋ 近 3 日（今天起）應收 − 應付
-function settledCash(cash){
-  const today=tpeNow().date;
-  return (ledger.settle||[]).filter(r=>r.date>=today).reduce((a,r)=>a+(+r.recv||0)-(+r.pay||0),cash);
-}
-// 逐日累計：餘額 = 可用資金 + 累計(應收 − 應付)；餘額 < 0 就是交割款不足
+function settledCash(cash){return settledCashOf(ledger,cash);}
+// 逐日累計（只算未入帳列）：餘額 = 可用資金 + 累計(應收 − 應付)；餘額 < 0 就是交割款不足
 function computeSettle(rows,cash){
   let bal=cash;
-  return rows.map(r=>{bal+=(+r.recv||0)-(+r.pay||0);return {...r,net:(+r.recv||0)-(+r.pay||0),balance:bal,short:bal<0};});
+  return rows.filter(r=>!r.applied).slice().sort((a,b)=>a.date<b.date?-1:1)
+    .map(r=>{bal+=(+r.recv||0)-(+r.pay||0);return {...r,net:(+r.recv||0)-(+r.pay||0),balance:bal,short:bal<0};});
 }
 function renderSettle(){
   const box=document.getElementById('settleBox');if(!box) return;
   const rows=settleRows();
-  ledger.settle=rows;
   const wd=d=>'日一二三四五六'[new Date(d+'T12:00:00Z').getUTCDay()];
-  box.innerHTML=`<table class="port-tbl" style="max-width:640px"><thead><tr><th>交割日</th><th>應付（買進）</th><th>應收（賣出）</th><th>當日淨額</th><th>累計後餘額</th></tr></thead><tbody>${
-    rows.map((r,i)=>`<tr>
-      <td><input type="date" value="${esc(r.date)}" data-si="${i}" data-sk="date" style="width:140px"> <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
-      <td><input type="number" min="0" step="1" value="${r.pay||''}" placeholder="0" data-si="${i}" data-sk="pay" style="width:120px"></td>
-      <td><input type="number" min="0" step="1" value="${r.recv||''}" placeholder="0" data-si="${i}" data-sk="recv" style="width:120px"></td>
-      <td id="sNet${i}"></td><td id="sBal${i}"></td></tr>`).join('')}</tbody></table>`;
-  box.querySelectorAll('input[data-si]').forEach(el=>el.addEventListener('change',()=>{
-    const r=ledger.settle[+el.dataset.si];
+  const adj=ledger.lastSettleAdjust;
+  const adjHtml=adj?`<div style="font-size:12px;margin-bottom:6px;color:var(--text2)">最近自動調整：${esc(adj.date)} 應付 ${moneyFmt(adj.pay)}／應收 ${moneyFmt(adj.recv)}，可用資金 ${moneyFmt(adj.before)} → <b style="color:var(--text)">${moneyFmt(adj.after)}</b></div>`:'';
+  box.innerHTML=adjHtml+`<table class="port-tbl" style="max-width:760px"><thead><tr><th>交割日</th><th>應付（買進）</th><th>應收（賣出）</th><th>當日淨額</th><th>累計後餘額</th><th>狀態</th><th></th></tr></thead><tbody>${
+    rows.map(r=>{
+      const del=`<button class="btn btn-warn" style="padding:2px 8px;font-size:11px" onclick="deleteSettleRow('${esc(r.id)}')">刪</button>`;
+      if(r.applied) return `<tr style="opacity:.65"><td>${esc(r.date)} <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
+        <td>${r.pay?moneyFmt(r.pay):'—'}</td><td>${r.recv?moneyFmt(r.recv):'—'}</td><td>—</td><td>—</td>
+        <td><span class="green">已入帳</span>${r.legacy?'<span style="font-size:10px;color:var(--text2)">（啟用前舊列，未調整）</span>':''}</td><td>${del}</td></tr>`;
+      return `<tr>
+      <td><input type="date" value="${esc(r.date)}" data-sid="${esc(r.id)}" data-sk="date" style="width:140px"> <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
+      <td><input type="number" min="0" step="1" value="${r.pay||''}" placeholder="0" data-sid="${esc(r.id)}" data-sk="pay" style="width:120px"></td>
+      <td><input type="number" min="0" step="1" value="${r.recv||''}" placeholder="0" data-sid="${esc(r.id)}" data-sk="recv" style="width:120px"></td>
+      <td id="sNet-${esc(r.id)}"></td><td id="sBal-${esc(r.id)}"></td>
+      <td><span style="color:var(--orange)">未交割</span></td><td>${del}</td></tr>`;
+    }).join('')}</tbody></table>
+    <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px;margin-top:6px" onclick="addSettleRow()">➕ 新增交割日</button>
+    <span style="font-size:10px;color:var(--text2)">刪除已入帳列只刪紀錄，不會反向調整可用資金；可用資金手動改過之後，已入帳列不會回溯重算。</span>`;
+  box.querySelectorAll('input[data-sid]').forEach(el=>el.addEventListener('change',()=>{
+    const r=ledger.settle.find(x=>x.id===el.dataset.sid);if(!r) return;
     r[el.dataset.sk]=el.dataset.sk==='date'?el.value:Math.max(0,parseFloat(el.value)||0);
-    if(el.dataset.sk==='date') renderSettle();
-    // 交割款改了，本金損益的現金跟著改（不觸發儲存資金設定）
-    const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
     saveLedger();
+    if(!applyDueSettlementsUI()?.appliedCount) renderSettle();
+    const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
   }));
   updateSettleWarn();
 }
+function addSettleRow(){
+  const today=tpeNow().date;
+  const last=ledger.settle.filter(r=>!r.applied).map(r=>r.date).sort().pop()||today;
+  const d=nextWeekdays(last,2).find(x=>x>last)||today;
+  ledger.settle.push({id:settleId(),date:d,pay:0,recv:0,applied:false,appliedAt:null,legacy:false});
+  saveLedger();renderSettle();
+}
+function deleteSettleRow(id){
+  const r=ledger.settle.find(x=>x.id===id);if(!r) return;
+  if(r.applied&&!confirm('刪除這列已入帳交割紀錄？只刪紀錄，不會反向調整可用資金。')) return;
+  ledger.settle=ledger.settle.filter(x=>x.id!==id);
+  saveLedger();renderSettle();
+  const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
+}
 function updateSettleWarn(){
   const warn=document.getElementById('settleWarn');if(!warn) return;
-  const cash=parseFloat(document.getElementById('availableCash')?.value)||0;
+  const cashRaw=fieldNum('availableCash');
+  const cash=cashRaw||0;
   const res=computeSettle(ledger.settle,cash);
-  res.forEach((r,i)=>{
-    const n=document.getElementById('sNet'+i),b=document.getElementById('sBal'+i);
+  res.forEach(r=>{
+    const n=document.getElementById('sNet-'+r.id),b=document.getElementById('sBal-'+r.id);
     if(n){n.textContent=r.net?moneyFmt(r.net):'—';n.className=r.net>0?'green':r.net<0?'red':'';}
     if(b){b.innerHTML=r.short?`<b class="red">${moneyFmt(r.balance)}</b>`:moneyFmt(r.balance);}
   });
+  const today=tpeNow().date;
+  const dueBlocked=cashRaw==null&&ledger.settle.some(r=>!r.applied&&!r.legacy&&r.date<=today&&(r.pay>0||r.recv>0));
   const short=res.filter(r=>r.short);
   const anyPay=res.some(r=>r.pay>0);
-  if(short.length){
+  if(dueBlocked){
+    warn.innerHTML='<span style="color:var(--orange)">⚠️ 有已到期交割款尚未套用：請先填上方「帳戶可用資金」（填交割扣款前的餘額），填好後會自動套用增減。</span>';
+  }else if(short.length){
     const f=short[0];
-    warn.innerHTML=`<span class="red">🚨 交割款不足：${md(f.date)} 需付 ${moneyFmt(f.pay)}，累計後差 <b>${moneyFmt(-f.balance)}</b>，請在 ${md(f.date)} 早上 10 點前存入交割帳戶。</span>${short.length>1?`<br><span class="red">其他不足日：${short.slice(1).map(r=>`${md(r.date)} 差 ${moneyFmt(-r.balance)}`).join('、')}</span>`:''}${cash<=0?'<br><span style="color:var(--text2)">（「帳戶可用資金」還沒填，以 0 計算）</span>':''}`;
+    warn.innerHTML=`<span class="red">🚨 交割款不足：${md(f.date)} 需付 ${moneyFmt(f.pay)}，累計後差 <b>${moneyFmt(-f.balance)}</b>，請在 ${md(f.date)} 早上 10 點前存入交割帳戶。</span>${short.length>1?`<br><span class="red">其他不足日：${short.slice(1).map(r=>`${md(r.date)} 差 ${moneyFmt(-r.balance)}`).join('、')}</span>`:''}${cashRaw==null?'<br><span style="color:var(--text2)">（「帳戶可用資金」還沒填，以 0 計算）</span>':''}`;
   }else if(anyPay){
     warn.innerHTML=`<span class="green">✅ 交割款足夠，最低餘額 ${moneyFmt(Math.min(...res.map(r=>r.balance)))}</span>`;
   }else warn.innerHTML='<span style="color:var(--text2)">尚未輸入交割款</span>';
   const tab=document.getElementById('tbtn-portfolio');
-  if(tab) tab.textContent=short.length?'📋 我的庫存 🚨':'📋 我的庫存';
+  if(tab) tab.textContent=short.length&&!dueBlocked?'📋 我的庫存 🚨':'📋 我的庫存';
 }
 // 記錄當天盈虧：prices 可指定 {代號:價格}（技術分析用），沒有就用庫存的現價
 function recordSnapshot(manual,prices,date){
+  applyDueSettlementsUI();
   if(!portfolio.length){if(manual) alert('庫存為空');return;}
   const priced=portfolio.map(h=>({h,p:prices&&prices[h.code]!=null?prices[h.code]:h.curPrice})).filter(x=>x.p>0);
   if(priced.length<portfolio.length*0.8){if(manual) alert(`只有 ${priced.length}/${portfolio.length} 檔有現價，請先「更新報價」`);return;}
@@ -3896,16 +3987,28 @@ function addFlow(){
   const amount=parseFloat(document.getElementById('flowAmount').value);
   const note=document.getElementById('flowNote').value.trim();
   if(!(amount>0)){alert('請填金額');return;}
+  const adj=flowLinkAdjust({principal:fieldNum('totalAsset'),cash:fieldNum('availableCash')},type,Math.round(amount),1);
+  if(adj.fields.principal!=null) document.getElementById('totalAsset').value=adj.fields.principal;
+  if(adj.fields.cash!=null) document.getElementById('availableCash').value=adj.fields.cash;
   ledger.flows=ledger.flows||[];
-  ledger.flows.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),date,type,amount:Math.round(amount),note});
-  saveLedger();renderFlows();renderHistory();
+  ledger.flows.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),date,type,amount:Math.round(amount),note,linked:adj.linked});
+  saveLedger();saveMoneySettings();renderFlows();renderHistory();
+  const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
   document.getElementById('flowAmount').value='';document.getElementById('flowNote').value='';
-  alert('已記錄。記得同步更新上方「本金」與「帳戶可用資金」，避免重複計算。');
+  alert(adj.linked?'已記錄，本金與可用資金已自動連動。':'已記錄。本金／可用資金還沒填，所以沒有連動；填好之後新增的出入金才會自動連動。');
 }
 function deleteFlow(id){
-  if(!confirm('刪除這筆出入金紀錄？')) return;
-  ledger.flows=(ledger.flows||[]).filter(f=>f.id!==id);
+  const f=(ledger.flows||[]).find(x=>x.id===id);if(!f) return;
+  if(!confirm('刪除這筆出入金紀錄？'+(f.linked?'本金與可用資金會反向還原。':''))) return;
+  if(f.linked){
+    const adj=flowLinkAdjust({principal:fieldNum('totalAsset'),cash:fieldNum('availableCash')},f.type,+f.amount||0,-1);
+    if(adj.fields.principal!=null) document.getElementById('totalAsset').value=adj.fields.principal;
+    if(adj.fields.cash!=null) document.getElementById('availableCash').value=adj.fields.cash;
+    saveMoneySettings();
+  }
+  ledger.flows=(ledger.flows||[]).filter(x=>x.id!==id);
   saveLedger();renderFlows();renderHistory();
+  const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
 }
 // 補齊漏記：用共用資料 data/days 收盤價補缺口交易日（前提：期間持股未變）
 async function backfillSnapshots(btn){
@@ -3974,7 +4077,9 @@ async function importBackup(input){
   if(!confirm(`匯入備份（匯出時間 ${data.exportedAt||'不明'}）會覆蓋目前的庫存、資金設定與全部損益紀錄，確定嗎？`)) return;
   portfolio=data.portfolio;savePortfolio();
   ledger={history:data.ledger.history||[],settle:Array.isArray(data.ledger.settle)?data.ledger.settle:[],
-    flows:Array.isArray(data.ledger.flows)?data.ledger.flows:[]};
+    flows:Array.isArray(data.ledger.flows)?data.ledger.flows:[],
+    settleLinkSince:data.ledger.settleLinkSince||null,lastSettleAdjust:data.ledger.lastSettleAdjust||null};
+  normalizeSettleLedger(ledger,tpeNow().date);
   saveLedger();
   const s=data.settings||{};
   loadingSettings=true;
@@ -3982,6 +4087,7 @@ async function importBackup(input){
   loadingSettings=false;
   saveMoneySettings();
   renderSettle();renderPortfolio();renderHistory();renderFlows();
+  applyDueSettlementsUI();
   const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
   alert('匯入完成。');
 }
@@ -4054,7 +4160,11 @@ function portfolioXlsxSheets(){
   (ledger.flows||[]).slice().sort((a,b)=>a.date<b.date?-1:1).forEach(f=>flowsSheet.push([f.date,f.type==='out'?'出金':'入金',+f.amount||0,f.note||'']));
   const cash=parseFloat(document.getElementById('availableCash')?.value)||0;
   const st=[['交割日','應付（買進）','應收（賣出）','當日淨額','累計後餘額','狀態']];
-  computeSettle(ledger.settle,cash).forEach(r=>st.push([r.date,r.pay||0,r.recv||0,r.net,Math.round(r.balance),r.short?'交割款不足':'足夠']));
+  const balById={};computeSettle(ledger.settle,cash).forEach(r=>balById[r.id]=r);
+  ledger.settle.slice().sort((a,b)=>a.date<b.date?-1:1).forEach(r=>{
+    if(r.applied) st.push([r.date,r.pay||0,r.recv||0,(+r.recv||0)-(+r.pay||0),'',r.legacy?'已入帳（啟用前舊列，未調整）':'已入帳']);
+    else{const c=balById[r.id];st.push([r.date,r.pay||0,r.recv||0,c?c.net:0,c?Math.round(c.balance):'',c&&c.short?'交割款不足':'未交割']);}
+  });
   st.push([]);st.push(['帳戶可用資金',cash]);
   return [{name:'庫存明細',rows:hold,widths:[9,14,10,10,10,13,13,13,9,12,16]},{name:'盈虧走勢',rows:hist,widths:[12,8,14,14,14,9,14,14,14,14,6,6]},{name:'每月損益',rows:monthly,widths:[10,12,14,14,14,16,10]},{name:'出入金',rows:flowsSheet,widths:[12,8,14,20]},{name:'交割款',rows:st,widths:[14,14,14,13,14,12]}];
 }
