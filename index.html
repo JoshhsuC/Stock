@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261222.20</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.21</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -4183,9 +4183,10 @@ let ocrRows=[];       // {code,name,qty,cost,nums:[原始數字字串],img,edite
 let ocrImgCount=0;
 let ocrBusy=false;
 let ocrStockIndex=null;  // 股票名稱/代號對照，從報價清單建立
+let ocrMeta=null;        // 表頭完整性資訊（成交筆數/總現值/總股數）
 
 function resetOcr(){
-  ocrRows=[];ocrImgCount=0;
+  ocrRows=[];ocrImgCount=0;ocrMeta=null;
   document.getElementById('ocrPreview').innerHTML='';
   document.getElementById('ocrRaw').value='';
   document.getElementById('ocrStatus').textContent='';
@@ -4222,7 +4223,7 @@ function handleImageUpload(e){
 }
 
 // ---- 影像前處理：放大、轉灰階、深色模式反白、拉高對比 ----
-async function preprocessImage(file){
+async function preprocessImage(file,stretch=true){
   const bmp=await createImageBitmap(file);
   const scale=bmp.width<1800?Math.min(3,1800/bmp.width):1;
   const w=Math.round(bmp.width*scale),h=Math.round(bmp.height*scale);
@@ -4244,11 +4245,14 @@ async function preprocessImage(file){
     if(dark) v=255-v;
     g[j]=v;hist[v]++;
   }
-  // 以 1% / 99% 百分位拉伸對比
+  // 以 1% / 99% 百分位拉伸對比（stretch=false 時保留原灰階，另一種辨識方式用）
   let lo=0,hi=255,acc=0;
+  if(!stretch){lo=0;hi=255;}
+  else{
   for(let v=0;v<256;v++){acc+=hist[v];if(acc>n*0.01){lo=v;break;}}
   acc=0;
   for(let v=255;v>=0;v--){acc+=hist[v];if(acc>n*0.01){hi=v;break;}}
+  }
   const span=Math.max(1,hi-lo);
   for(let i=0,j=0;i<d.length;i+=4,j++){
     const v=Math.max(0,Math.min(255,(g[j]-lo)*255/span));
@@ -4269,7 +4273,7 @@ async function getStockIndex(){
       codes.set(code,v.name);
       if(v.price>0) prices.set(code,v.price);
       const nn=normName(v.name);
-      if(nn.length>=2) names.push({norm:nn,code,name:v.name});
+      if(nn.length>=2&&(/^\d{4,5}[A-Z]?$/.test(code)||/^\d{6}[A-Z]$/.test(code))) names.push({norm:nn,code,name:v.name});
     }
   }catch(e){console.warn('無法取得股票清單，改用代號比對',e);}
   // 目前庫存的名稱也加進來（ETF、新股）
@@ -4285,153 +4289,614 @@ async function getStockIndex(){
 
 // ---- OCR 文字清理與數字擷取 ----
 // 修正常見誤讀：22:3 → 22.3；/ | 」 。 等雜訊當分隔
-function cleanOcrLine(raw){
-  return raw.normalize('NFKC').replace(/臺/g,'台')
-    .replace(/(\d)[:;](\d)/g,'$1.$2')
-    .replace(/[|\/\\」「。”“’‘()\[\]【】;!?~_]/g,' ')
-    .replace(/(19|20)\d{2}[\/-]\d{1,2}[\/-]\d{1,2}/g,' ')
-    .replace(/\d{1,2}:\d{2}:\d{2}/g,' ');
+function cleanOcrLine(raw) {
+  return raw
+    .normalize('NFKC')
+    .replace(/臺/g, '台')
+    .replace(/(\d)[:;](\d)/g, '$1.$2')
+    .replace(/[|\/\\」「。”“’‘()\[\];!?~_]/g, ' ')
+    .replace(/(19|20)\d{2}[\/-]\d{1,2}[\/-]\d{1,2}/g, ' ')
+    .replace(/\d{1,2}:\d{2}:\d{2}/g, ' ');
 }
 // 取出不帶正負號、不是百分比的數字（保留原字串，去掉千分位）
-function ocrNumbers(line){
-  return (line.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g)||[])
-    .filter(t=>!/^[-+]/.test(t)&&!t.endsWith('%'))
-    .map(t=>t.replace(/,/g,''))
-    .filter(t=>t!==''&&parseFloat(t)>0);
+function ocrNumbers(line) {
+  return (line.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [])
+    .filter((t) => !/^[-+]/.test(t) && !t.endsWith('%'))
+    .map((t) => t.replace(/,/g, ''))
+    .filter((t) => t !== '' && parseFloat(t) > 0);
 }
 // 一個數字可能的正確值：原值；小數點其實是千分位（1.558→1558）；漏了小數點（1555→155.5）
-function numVariants(t){
-  const out=[{v:parseFloat(t),pen:0}];
-  if(t.includes('.')) out.push({v:parseFloat(t.replace('.','')),pen:1});
-  else if(t.length>=3) for(let k=1;k<=2;k++) out.push({v:parseFloat(t.slice(0,-k)+'.'+t.slice(-k)),pen:k});
-  return out.filter(x=>x.v>0);
+function numVariants(t) {
+  const out = [{v: parseFloat(t), pen: 0}];
+  if (t.includes('.')) out.push({v: parseFloat(t.replace('.', '')), pen: 1});
+  else if (t.length >= 3) for (let k = 1; k <= 2; k++) out.push({v: parseFloat(t.slice(0, -k) + '.' + t.slice(-k)), pen: k});
+  return out.filter((x) => x.v > 0);
 }
-const isInt=v=>Math.abs(v-Math.round(v))<1e-9;
+const isInt = (v) => Math.abs(v - Math.round(v)) < 1e-9;
+// 可當股票代號的格式：4~5 碼數字、或英文字尾 ETF（00631L、00687B）；6 碼純數字是權證，不當代號
+const OCR_CODE_RE = /^\d{4,5}[A-Z]?$|^\d{6}[A-Z]$/;
 
-// 找「股數 × 現價 = 現值」：現值就在現價右邊。
-// 現值是精確相乘，容許誤差只給 0.05%，以免把「均價 × 股數 ≈ 持有成本」（含 0.1425% 手續費）誤認
-function findQtyPrice(nums){
-  const found=[];
-  for(let j=0;j<nums.length-2;j++){
-    for(let p=j+1;p<=Math.min(nums.length-2,j+3);p++){
-      const val=parseFloat(nums[p+1]);
-      if(!(val>=100)) continue;
-      for(const q of numVariants(nums[j])){
-        if(!isInt(q.v)||q.v<1) continue;
-        for(const pr of numVariants(nums[p])){
-          const err=Math.abs(q.v*pr.v-val)/val;
-          if(err>0.0005) continue;
-          found.push({qi:j,pi:p,qty:q.v,price:pr.v,score:q.pen+pr.pen+(p-j-1)*0.5+err*100});
+// 表頭完整性資訊：成交筆數、頁次、總持有成本、總現值、總股數
+function parseOcrHeader(text) {
+  const t = text.normalize('NFKC').replace(/\s+/g, '');
+  const num = (re) => {
+    const m = t.match(re);
+    return m ? parseFloat(m[1].replace(/,/g, '')) : null;
+  };
+  const page = t.match(/頁次(\d+)\/(\d+)/);
+  return {
+    count: num(/成交筆數[:：]?(\d+)/),
+    page: page ? +page[1] : null,
+    pages: page ? +page[2] : null,
+    totalCost: num(/總持有成本[:：]?([\d,]+)/),
+    totalValue: num(/總現值[:：]?([\d,]+)/),
+    totalShares: num(/總股數[:：]?([\d,]+)/),
+  };
+}
+
+// 在一行文字裡找已知股票名稱（最長優先）；找不到時試「尾字誤讀」的模糊比對（國泰20年美價→國泰20年美債）
+function findOcrName(line, idx) {
+  const nl = normName(line);
+  if (nl.length < 2) return null;
+  const hit = idx.names.find((x) => nl.includes(x.norm));
+  if (hit) return {...hit, fuzzy: false};
+  for (const x of idx.names) {
+    if (x.norm.length >= 5 && nl.includes(x.norm.slice(0, -1))) return {...x, fuzzy: true};
+  }
+  return null;
+}
+// 在一行文字裡找代號 token（只認全市場清單裡有的；回傳 token 與位置）
+function findOcrCode(line, idx) {
+  const re = /(?<![\dA-Z])(\d{4,6}[A-Z]?)(?![\dA-Z.,%]|-\d)/g;
+  let m;
+  while ((m = re.exec(line))) {
+    if (OCR_CODE_RE.test(m[1]) && (!idx.codes.size || idx.codes.has(m[1]))) return {code: m[1], at: m.index};
+  }
+  return null;
+}
+const stripOcrName = (line, nm) => {
+  if (!nm) return line;
+  const pat = [...normName(nm)].map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+  return line.replace(new RegExp(pat, 'gi'), ' ');
+};
+
+// 找「股數 × 現價 = 現值」：現值就在現價右邊（一般格式用）
+function findQtyPrice(nums) {
+  const found = [];
+  for (let j = 0; j < nums.length - 2; j++) {
+    for (let p = j + 1; p <= Math.min(nums.length - 2, j + 3); p++) {
+      const val = parseFloat(nums[p + 1]);
+      if (!(val >= 100)) continue;
+      for (const q of numVariants(nums[j])) {
+        if (!isInt(q.v) || q.v < 1) continue;
+        for (const pr of numVariants(nums[p])) {
+          const err = Math.abs(q.v * pr.v - val) / val;
+          if (err > 0.0005) continue;
+          found.push({
+            qi: j,
+            pi: p,
+            qty: q.v,
+            price: pr.v,
+            score: q.pen + pr.pen + (p - j - 1) * 0.5 + err * 100,
+          });
         }
       }
     }
   }
-  return found.sort((a,b)=>a.score-b.score);
+  return found.sort((a, b) => a.score - b.score);
 }
 
-// 從標題列判斷成本價在股數的哪一邊（例如「成交均價 股數」→ 成本價在左邊一格）
-const OCR_COLS=/成交均價|成本均價|平均成本|買進均價|持有均價|均價|成本價|庫存股數|股數|持股|數量|持有成本|付出成本|成本|現價|市價|現值|市值|預估收入|損益|獲利率|報酬率/g;
-function headerCostOffset(text){
-  for(const line of text.split('\n')){
-    const n=line.normalize('NFKC').replace(/\s+/g,'');
-    const hits=[...n.matchAll(OCR_COLS)].map(m=>m[0]);
-    const qi=hits.findIndex(h=>/股數|持股|數量/.test(h));
-    const ci=hits.findIndex(h=>/均價|平均成本|成本價/.test(h));
-    if(hits.length>=3&&qi>=0&&ci>=0&&qi!==ci) return ci-qi;
+// 從標題列判斷成本價在股數的哪一邊（一般格式用）
+const OCR_COLS =
+  /成交均價|成本均價|平均成本|買進均價|持有均價|均價|成本價|庫存股數|股數|持股|數量|持有成本|付出成本|成本|現價|市價|現值|市值|預估收入|損益|獲利率|報酬率/g;
+function headerCostOffset(text) {
+  for (const line of text.split('\n')) {
+    const n = line.normalize('NFKC').replace(/\s+/g, '');
+    const hits = [...n.matchAll(OCR_COLS)].map((m) => m[0]);
+    const qi = hits.findIndex((h) => /股數|持股|數量/.test(h));
+    const ci = hits.findIndex((h) => /均價|平均成本|成本價/.test(h));
+    if (hits.length >= 3 && qi >= 0 && ci >= 0 && qi !== ci) return ci - qi;
   }
   return null;
 }
-// 成本價：原值合理就用原值，否則挑最接近現價的修正值
-function pickCost(t,price){
-  const vs=numVariants(t);
-  const r=vs[0].v/price;
-  if(r>=0.2&&r<=5) return vs[0].v;
-  return vs.reduce((a,b)=>Math.abs(Math.log(b.v/price))<Math.abs(Math.log(a.v/price))?b:a).v;
+function pickCost(t, price) {
+  const vs = numVariants(t);
+  const r = vs[0].v / price;
+  if (r >= 0.2 && r <= 5) return vs[0].v;
+  return vs.reduce((a, b) => (Math.abs(Math.log(b.v / price)) < Math.abs(Math.log(a.v / price)) ? b : a)).v;
+}
+const round2 = (v) => Math.round(v * 100) / 100;
+
+// ---- 券商表格列解析 ----
+// 欄位順序：成交均價 股數 持有成本 現價 現值 預估收入 預估損益 獲利率 損益平衡價
+// 用算術關係解讀並糾錯：股數×現價=現值（精確）、持有成本≈股數×均價×1.001425（含手續費；
+// 除息後持有成本會變低，所以只在「比含費成本還高」時才判定均價誤讀）、預估收入≈現值×0.99x
+function parseBrokerNums(nums) {
+  const warn = [];
+  const cands = [];
+  for (let pi = 1; pi < nums.length - 1; pi++) {
+    if (nums[pi + 1].includes('.')) continue; // 現值是整數欄
+    const value = parseFloat(nums[pi + 1]);
+    if (!(value >= 100)) continue;
+    for (const pr of numVariants(nums[pi])) {
+      const qExact = value / pr.v;
+      const qty = Math.round(qExact);
+      if (qty < 1 || Math.abs(qExact - qty) / qty > 0.001) continue;
+      // 現價左邊依序應為 持有成本、股數、成交均價（可能有欄位糊掉而缺漏）
+      const before = nums.slice(0, pi);
+      let score = -Math.abs(pi - 3) * 3,
+        hold = null,
+        cost = null,
+        ci = -1,
+        qi = -1,
+        qtyToken = false;
+      // 持有成本：現價左邊第一個整數大數字（通常 > 現值的 30%）
+      let hi = -1;
+      for (let k = before.length - 1; k >= 0; k--) {
+        if (!before[k].includes('.') && parseFloat(before[k]) > value * 0.3) {
+          hi = k;
+          break;
+        }
+      }
+      if (hi >= 0) {
+        hold = parseFloat(before[hi]);
+        score += 10;
+      }
+      // 股數 token：持有成本左邊、變體值等於股數者（2.000→2000）
+      for (let k = (hi >= 0 ? hi : before.length) - 1; k >= 0; k--) {
+        if (before[k].includes('.') ? numVariants(before[k]).some((v) => v.v === qty) : parseFloat(before[k]) === qty) {
+          qi = k;
+          qtyToken = true;
+          score += 15;
+          break;
+        }
+      }
+      // 成本 token：股數/持有成本左邊一至兩個數字，取與持有成本最吻合的變體；
+      // 與推算成本差太多（欄位糊掉只剩殘字）視為缺漏，之後由持有成本推算
+      const costEnd = qi >= 0 ? qi : hi >= 0 ? hi : before.length;
+      const target = hold ? hold / qty : pr.v;
+      for (let k = costEnd - 1; k >= Math.max(0, costEnd - 2); k--) {
+        const vs = numVariants(nums[k]);
+        const best = vs.reduce((a, b) =>
+          Math.abs(Math.log(b.v / target)) + b.pen * 0.01 < Math.abs(Math.log(a.v / target)) + a.pen * 0.01 ? b : a,
+        );
+        if (best.v / target < 0.2 || best.v / target > 5) continue;
+        if (cost == null || Math.abs(Math.log(best.v / target)) < Math.abs(Math.log(cost / target))) {
+          cost = best.v;
+          ci = k;
+        }
+      }
+      if (cost != null) score += 10;
+      if (hold && cost) {
+        const ratio = hold / (qty * cost);
+        if (ratio >= 0.6 && ratio <= 1.0025)
+          score += 15; // 含費或除息後都合理
+        else if (ratio > 1.0025 && ratio <= 1.02)
+          score += 4; // 均價小誤讀，可推算修正
+        else score -= 15;
+      }
+      if (!qtyToken && before.some((t) => numVariants(t).some((v) => v.v === qty * 10 || v.v * 10 === qty))) score -= 6;
+      if (cost && (pr.v / cost > 5 || pr.v / cost < 0.2)) score -= 12; // 現價與成本差太多，多半小數點誤讀
+      // 預估收入 ≈ 現值×(1-稅費)，約 0.99~1.0
+      const est = nums[pi + 2] != null ? parseFloat(nums[pi + 2]) : null;
+      if (est && est / value >= 0.985 && est / value <= 1.001) score += 8;
+      // 損益平衡價（最後一個數字）約為成本的 0.85~1.02 倍（除息 ETF 會低於成本）
+      const be = parseFloat(nums[nums.length - 1]);
+      if (cost && nums.length - 1 > pi + 2 && be / cost >= 0.8 && be / cost <= 1.03) score += 4;
+      else if (cost && nums.length - 1 > pi + 2 && (be / cost > 2 || be / cost < 0.5)) score -= 18; // 平衡價差十倍＝整列小數點縮放誤讀
+      score -= pr.pen * 2;
+      cands.push({
+        qty,
+        price: pr.v,
+        value,
+        hold,
+        cost,
+        ci,
+        qi,
+        pi,
+        score,
+        qtyToken,
+      });
+    }
+  }
+  cands.sort((a, b) => b.score - a.score);
+  const best = cands[0];
+  if (best && best.score >= 12) {
+    let {qty, price, cost, hold} = best;
+    if (!best.qtyToken) warn.push(`股數由現值÷現價推算（${qty.toLocaleString()} 股），請確認`);
+    if (hold) {
+      const derived = round2(hold / qty / 1.001425);
+      if (cost == null) {
+        cost = derived;
+        warn.push('成本價由持有成本推算，請確認');
+      } else {
+        const ratio = hold / (qty * cost);
+        if (ratio > 1.0025 && ratio <= 1.02) {
+          warn.push(`成本價 ${cost} 與持有成本不符，已修正為 ${derived}，請確認`);
+          cost = derived;
+        }
+      }
+    } else if (cost == null) {
+      warn.push('成本價無法辨識，請手動填');
+    }
+    return {
+      qty,
+      cost: cost || 0,
+      price,
+      nums,
+      qi: best.qi,
+      ci: best.ci,
+      warn,
+      arith: best.score,
+    };
+  }
+  // 解不出完整關係（現值被截斷等）：用 均價/持有成本/現價 估股數，標記待確認，不要整列丟掉
+  if (nums.length >= 3) {
+    const price = numVariants(nums[2]).reduce((a, b) => (b.pen < a.pen ? b : a)).v;
+    const costT = numVariants(nums[0]).reduce((a, b) =>
+      Math.abs(Math.log(b.v / price)) + b.pen * 0.01 < Math.abs(Math.log(a.v / price)) + a.pen * 0.01 ? b : a,
+    ).v;
+    const hold = parseFloat(nums[1]);
+    if (costT > 0 && hold > costT && price > 0 && costT / price >= 0.2 && costT / price <= 5) {
+      const est = hold / costT;
+      const qty = Math.round(est / 100) * 100;
+      if (qty > 0 && Math.abs(qty - est) / est < 0.015) {
+        warn.push(`股數由持有成本推算（約 ${qty.toLocaleString()} 股），請確認`);
+        return {qty, cost: costT, price, nums, qi: -1, ci: 0, warn, arith: 0};
+      }
+      warn.push('股數無法辨識，請手動填');
+      return {
+        qty: 0,
+        cost: costT,
+        price,
+        nums,
+        qi: -1,
+        ci: 0,
+        warn,
+        arith: 0,
+      };
+    }
+  }
+  return null;
+}
+
+// 身分解析：名稱與代號交叉核對。名稱讀對、代號錯 → 依名稱修正；
+// 數字欄（現股之後）的數字永遠不當代號（成交均價 1558 不是伸興）。
+function resolveOcrIdentity(row, codeTok, nameHit, idx) {
+  const warn = row.warn;
+  let code = '',
+    name = '',
+    how = '',
+    score = 0;
+  if (nameHit && codeTok && nameHit.code === codeTok) {
+    code = codeTok;
+    name = nameHit.name;
+    how = '代號＋名稱';
+    score = nameHit.fuzzy ? 34 : 42;
+    if (nameHit.fuzzy) warn.push('名稱尾字模糊，已比對修正，請確認');
+  } else if (nameHit) {
+    code = nameHit.code;
+    name = nameHit.name;
+    how = nameHit.fuzzy ? '名稱（模糊比對）' : '名稱';
+    score = nameHit.fuzzy ? 22 : 32;
+    if (codeTok) warn.push(`代號辨識為 ${codeTok} 與名稱「${nameHit.name}」不符，已依名稱修正為 ${code}，請確認`);
+    else if (nameHit.fuzzy) warn.push('名稱尾字模糊，已比對修正，請確認');
+  } else if (codeTok) {
+    code = codeTok;
+    name = idx.codes.get(code) || code;
+    how = '代號';
+    score = 32;
+  }
+  row.candidates = [];
+  if (!code && row.price > 0) {
+    const cand = [...idx.prices].filter(([c, p]) => OCR_CODE_RE.test(c) && Math.abs(p - row.price) < 0.001).map(([c]) => c);
+    const owned = cand.filter((c) => idx.owned.has(c));
+    const pick = owned.length === 1 ? owned[0] : cand.length === 1 ? cand[0] : null;
+    if (pick) {
+      code = pick;
+      name = idx.codes.get(pick) || pick;
+      how = '現價比對';
+      score = 12;
+      warn.push('代號由現價推得，請確認');
+    } else row.candidates = cand.slice(0, 12);
+  }
+  if (!code) warn.push('代號無法辨識，請手動填');
+  // 現價與今日行情交叉驗證（截圖若非今日只會多一個提醒，不自動改代號）
+  const mp = code ? idx.prices.get(code) : null;
+  if (mp > 0 && row.price > 0) {
+    const r = row.price / mp;
+    if (Math.abs(r - 1) < 0.001) score += 15;
+    else if (r > 1.5 || r < 0.67) {
+      score -= 20;
+      warn.push(`現價 ${row.price} 與 ${code} 今日行情 ${mp} 差很多，請確認代號`);
+    }
+  }
+  row.code = code;
+  row.name = name;
+  row.how = how;
+  row.score = score + (row.arith || 0) - warn.length * 3;
+  return row;
 }
 
 // ---- 解析一張圖的 OCR 文字 ----
-function parseHoldingsText(text,idx){
-  const known=idx.codes.size>0;
-  const offset=headerCostOffset(text);
-  const stripName=(line,nm)=>{
-    if(!nm) return line;
-    const pat=[...normName(nm)].map(ch=>ch.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s*');
-    return line.replace(new RegExp(pat,'gi'),' ');
-  };
-  // 1) 逐行分析：代號、名稱、資料（股數×現價=現值）
-  const L=text.split('\n').map(raw=>{
-    let line=cleanOcrLine(raw);
-    const info={code:null,name:null,data:null};
-    const re=/(?<![\d.,])(\d{4,5}[0-9A-Z]?)(?![\d.,%])/g;
-    let m,c=null;
-    while((m=re.exec(line))){ if(!known||idx.codes.has(m[1])){c=m[1];break;} }
-    const nl=normName(line.replace(c||'\u0000',' '));
-    const hit=idx.names.find(x=>nl.includes(x.norm));
-    if(hit) line=stripName(line,hit.name);
-    else if(c) line=stripName(line,idx.codes.get(c));
-    if(hit) info.name=hit;
-    let nums=ocrNumbers(line);
-    if(c){
-      const at=nums.indexOf(c);
-      if(at===0){info.code=c;nums=nums.slice(1);}          // 代號在最前面（代號行，或「代號 名稱 數字…」）
-      else if(nums.length<=2){info.code=c;nums=nums.filter(t=>t!==c);} // 只有零星雜訊數字的代號行
-      // 其他情況：這個 4 碼數字其實是股數或價格，不當代號
+function parseHoldingsText(text, idx) {
+  const meta = parseOcrHeader(text);
+  const rawLines = text.split('\n');
+  const lines = rawLines.map((raw) => cleanOcrLine(raw));
+  // 券商表格：以「現股/零股/融資/融券」交易類別欄錨定每一列
+  const ANCHOR = /(現股|零股|融資|融券|現役|于股)/;
+  const anchors = [];
+  lines.forEach((line, i) => {
+    const m = line.match(ANCHOR);
+    if (!m) return;
+    const post = line.slice(m.index + m[0].length);
+    if (ocrNumbers(post).length >= 3) anchors.push(i);
+  });
+  if (anchors.length >= 2) {
+    const lo = anchors[0],
+      hi = anchors[anchors.length - 1];
+    lines.forEach((line, i) => {
+      if (i <= lo || i >= hi || anchors.includes(i)) return;
+      if (/總|成交筆數|功能|明細/.test(line)) return;
+      const nameHit = findOcrName(line, idx);
+      let rest = nameHit ? stripOcrName(line, nameHit.name) : line;
+      const codeTok = findOcrCode(rest, idx);
+      if (codeTok) rest = rest.replace(codeTok.code, ' ');
+      const nums = ocrNumbers(rest);
+      if (nums.length >= 5) {
+        const d = parseBrokerNums(nums);
+        if (d && d.arith >= 25) anchors.push(i);
+      }
+    });
+    anchors.sort((a, b) => a - b);
+  }
+  let rows;
+  if (anchors.length >= 2) {
+    rows = parseBrokerTable(lines, anchors, idx);
+  } else {
+    rows = parseGenericLines(text, lines, idx);
+  }
+  rows.meta = meta;
+  return rows;
+}
+
+function parseBrokerTable(lines, anchors, idx) {
+  const ANCHOR = /(現股|零股|融資|融券|現役|于股)/;
+  const rows = anchors.map((li, k) => {
+    const line = lines[li];
+    const m = line.match(ANCHOR);
+    let pre, post;
+    if (m) {
+      pre = line.slice(0, m.index);
+      post = line.slice(m.index + m[0].length);
+    } else {
+      const nh = findOcrName(line, idx);
+      let rest = nh ? stripOcrName(line, nh.name) : line;
+      const ct = findOcrCode(rest, idx);
+      if (ct) rest = rest.replace(ct.code, ' ');
+      pre = line;
+      post = rest;
     }
-    info.nums=nums;
-    for(const qp of findQtyPrice(nums)){
-      let off=offset;
-      if(off==null) off=qp.qi>0?-1:1;
-      let ci=qp.qi+off;
-      if(ci<0||ci>=nums.length||ci===qp.pi) ci=qp.qi+(off<0?1:-1);
-      if(ci>=0&&ci<nums.length&&ci!==qp.pi){
-        info.data={qi:qp.qi,ci,qty:qp.qty,price:qp.price,cost:pickCost(nums[ci],qp.price)};
+    const data = parseBrokerNums(ocrNumbers(post)) || {
+      qty: 0,
+      cost: 0,
+      price: 0,
+      nums: ocrNumbers(post),
+      qi: -1,
+      ci: -1,
+      warn: ['數字欄無法解析，請手動填'],
+      arith: 0,
+    };
+    const nameHit = findOcrName(pre, idx);
+    const codeTok = findOcrCode(nameHit ? stripOcrName(pre, nameHit.name) : pre, idx);
+    return {
+      lineIdx: li,
+      preCode: codeTok ? codeTok.code : null,
+      preName: nameHit,
+      code: '',
+      name: '',
+      qty: data.qty,
+      cost: data.cost,
+      price: data.price,
+      nums: data.nums,
+      qi: data.qi,
+      ci: data.ci,
+      warn: [...data.warn],
+      arith: data.arith,
+      candidates: [],
+      img: idx.imgLabel,
+      mode: 'auto',
+    };
+  });
+  // 非數據列（代號列在數據列上方、名稱列在下方）：依內容歸屬，避免跨列偷用別列的身分
+  const anchorSet = new Set(anchors);
+  lines.forEach((line, i) => {
+    if (anchorSet.has(i)) return;
+    if (/功能|明細|商品|交易類別|成交均價|成交筆數|總持有|總現值|總股數|預估總損益/.test(line)) return;
+    if (/^\d+\./.test(line.trim()) || /客服|電話|查詢|每交易日|個股庫存|手續費|交割金額|先進先出/.test(line)) return;
+    if (ocrNumbers(line).length >= 4) return;
+    const nameHit = findOcrName(line, idx);
+    const codeTok = findOcrCode(nameHit ? stripOcrName(line, nameHit.name) : line, idx);
+    if (!nameHit && !codeTok) return;
+    const prev = rows.filter((r) => r.lineIdx < i).pop();
+    const next = rows.find((r) => r.lineIdx > i);
+    if (nameHit && (!codeTok || codeTok.code === nameHit.code)) {
+      // 名稱列屬於上一列（名稱在商品欄下半部）；上一列已有名稱時才給下一列
+      const target = prev && !prev.preName ? prev : next;
+      if (target && !target.preName) target.preName = nameHit;
+      if (codeTok && target && !target.preCode) target.preCode = codeTok.code;
+    } else if (codeTok && !nameHit) {
+      // 代號列屬於下一列（代號在商品欄上半部）
+      if (next && !next.preCode) next.preCode = codeTok.code;
+      else if (prev && !prev.preCode) prev.preCode = codeTok.code;
+    } else if (nameHit && codeTok) {
+      // 代號與名稱不一致：名稱給上一列、代號給下一列，各自再交叉核對
+      if (prev && !prev.preName) prev.preName = nameHit;
+      if (next && !next.preCode) next.preCode = codeTok.code;
+    }
+  });
+  rows.forEach((r) => resolveOcrIdentity(r, r.preCode, r.preName, idx));
+  rows.forEach((r) => {
+    delete r.lineIdx;
+    delete r.preCode;
+    delete r.preName;
+  });
+  return rows;
+}
+
+// 一般格式（無交易類別欄）：逐行找代號/名稱與「股數×現價=現值」
+function parseGenericLines(text, lines, idx) {
+  const offset = headerCostOffset(text);
+  const L = lines.map((line0) => {
+    let line = line0;
+    const info = {code: null, name: null, data: null, nums: []};
+    const nameHit = findOcrName(line, idx);
+    if (nameHit) {
+      info.name = nameHit;
+      line = stripOcrName(line, nameHit.name);
+    }
+    const codeTok = findOcrCode(line, idx);
+    let nums = ocrNumbers(line);
+    if (codeTok) {
+      // 代號 token 從文字移除再取數字（00631L 的 L 不會讓數字對不上）
+      const stripped = line.replace(codeTok.code, ' ');
+      const nums2 = ocrNumbers(stripped);
+      if (codeTok.at <= 2 || nums2.length <= 2 || nameHit) {
+        info.code = codeTok.code;
+        nums = nums2;
+      }
+      // 其他情況：這個 4 碼數字在數字欄裡（股數或價格），不當代號
+    }
+    info.nums = nums;
+    for (const qp of findQtyPrice(nums)) {
+      let off = offset;
+      if (off == null) off = qp.qi > 0 ? -1 : 1;
+      let ci = qp.qi + off;
+      if (ci < 0 || ci >= nums.length || ci === qp.pi) ci = qp.qi + (off < 0 ? 1 : -1);
+      if (ci >= 0 && ci < nums.length && ci !== qp.pi) {
+        info.data = {
+          qi: qp.qi,
+          ci,
+          qty: qp.qty,
+          price: qp.price,
+          cost: pickCost(nums[ci], qp.price),
+        };
         break;
       }
     }
     return info;
   });
-  // 2) 每筆資料配對股票：同一行 → 往上找代號 → 往下找名稱 → 往上找名稱 → 用現價反推
-  const used=new Set();
-  const take=(i,kind)=>{const k=i+':'+kind;if(used.has(k)) return false;used.add(k);return true;};
-  const rows=[];
-  L.forEach((x,i)=>{
-    if(!x.data) return;
-    let code=null,name=null,how='';
-    const tryCode=j=>{if(L[j]&&L[j].code&&take(j,'c')){code=L[j].code;name=idx.codes.get(code)||code;how='代號';return true;}return false;};
-    const tryName=j=>{if(L[j]&&L[j].name&&take(j,'n')){code=L[j].name.code;name=L[j].name.name;how='名稱';return true;}return false;};
-    if(!tryCode(i)){
-      for(let j=i-1;j>=Math.max(0,i-2)&&!L[j].data;j--) if(tryCode(j)) break;
+  const used = new Set();
+  const take = (i, kind) => {
+    const k = i + ':' + kind;
+    if (used.has(k)) return false;
+    used.add(k);
+    return true;
+  };
+  const rows = [];
+  L.forEach((x, i) => {
+    if (!x.data) return;
+    let codeTok = null,
+      nameHit = null;
+    if (x.code && take(i, 'c')) codeTok = x.code;
+    if (x.name && take(i, 'n')) nameHit = x.name;
+    if (!codeTok && !nameHit) {
+      for (let j = i - 1; j >= Math.max(0, i - 2) && !L[j].data; j--) {
+        if (L[j].code && take(j, 'c')) {
+          codeTok = L[j].code;
+          break;
+        }
+        if (L[j].name && take(j, 'n')) {
+          nameHit = L[j].name;
+          break;
+        }
+      }
     }
-    if(!code&&!tryName(i)){
-      for(let j=i+1;j<=Math.min(L.length-1,i+2)&&!L[j].data;j++){ if(L[j].code) break; if(tryName(j)) break; }
-      if(!code) for(let j=i-1;j>=Math.max(0,i-2)&&!L[j].data;j--) if(tryName(j)) break;
+    if (!codeTok && !nameHit) {
+      for (let j = i + 1; j <= Math.min(L.length - 1, i + 2) && !L[j].data; j++) {
+        if (L[j].name && take(j, 'n')) {
+          nameHit = L[j].name;
+          break;
+        }
+      }
     }
-    let candidates=[];
-    if(!code){
-      candidates=[...idx.prices].filter(([,p])=>Math.abs(p-x.data.price)<0.001).map(([c])=>c);
-      const owned=candidates.filter(c=>idx.owned.has(c));
-      const pick=owned.length===1?owned[0]:candidates.length===1?candidates[0]:null;
-      if(pick){code=pick;name=idx.codes.get(pick)||pick;how='現價比對';candidates=[];}
-    }
-    rows.push({code:code||'',name:name||'',qty:x.data.qty,cost:x.data.cost,price:x.data.price,
-      nums:x.nums,qi:x.data.qi,ci:x.data.ci,how,candidates:candidates.slice(0,12),img:idx.imgLabel,mode:'auto'});
+    const row = {
+      code: '',
+      name: '',
+      qty: x.data.qty,
+      cost: x.data.cost,
+      price: x.data.price,
+      nums: x.nums,
+      qi: x.data.qi,
+      ci: x.data.ci,
+      warn: [],
+      arith: 10,
+      candidates: [],
+      img: idx.imgLabel,
+      mode: 'auto',
+    };
+    rows.push(resolveOcrIdentity(row, codeTok, nameHit, idx));
   });
-  if(rows.length) return rows;
-  return parseHoldingsLines(L,idx);
+  if (rows.length) return rows;
+  return parseHoldingsLines(L, idx);
 }
 
 // 後備：圖片裡找不到「股數×現價=現值」時，改用逐行解析＋手動指定欄位
-function parseHoldingsLines(L,idx){
-  const rows=[];
-  let cur=null,follow=0;
-  L.forEach(x=>{
-    const code=x.code||(x.name&&x.name.code);
-    if(code){
-      cur={code,name:idx.codes.get(code)||(x.name&&x.name.name)||code,nums:[...x.nums],img:idx.imgLabel,mode:'cols',how:x.code?'代號':'名稱'};
-      rows.push(cur);follow=0;
-    }else if(cur&&follow<3&&x.nums.length){cur.nums.push(...x.nums);follow++;}
+function parseHoldingsLines(L, idx) {
+  const rows = [];
+  let cur = null,
+    follow = 0;
+  L.forEach((x) => {
+    const code = x.code || (x.name && x.name.code);
+    if (code) {
+      cur = {
+        code,
+        name: idx.codes.get(code) || (x.name && x.name.name) || code,
+        nums: [...x.nums],
+        img: idx.imgLabel,
+        mode: 'cols',
+        how: x.code ? '代號' : '名稱',
+        warn: [],
+        candidates: [],
+      };
+      rows.push(cur);
+      follow = 0;
+    } else if (cur && follow < 3 && x.nums.length) {
+      cur.nums.push(...x.nums);
+      follow++;
+    }
   });
   return rows;
+}
+
+// 多種辨識方式（版面模式/前處理）的結果合併：以總分最高的一組為底，
+// 其他組補上缺的代號；同股數/成本/現價但代號不同視為同一列衝突，取分數高者
+function mergeOcrPasses(passes) {
+  const usable = passes.filter((p) => p && p.length);
+  if (!usable.length) return [];
+  const total = (p) => p.reduce((s, r) => s + (r.score || 0), 0) + p.length * 20;
+  const sorted = [...usable].sort((a, b) => total(b) - total(a));
+  const base = sorted[0].map((r) => ({...r, warn: [...(r.warn || [])]}));
+  const sig = (r) => `${r.qty}|${r.cost}|${r.price}`;
+  for (const pass of sorted.slice(1)) {
+    for (const r of pass) {
+      if (!r.code) continue;
+      const sameSig = base.findIndex((b) => sig(b) === sig(r) && b.qty > 0);
+      if (sameSig >= 0) {
+        if (base[sameSig].code !== r.code && (r.score || 0) > (base[sameSig].score || 0) + 5) {
+          base[sameSig] = {...r, warn: [...(r.warn || [])]};
+        }
+        continue;
+      }
+      const sameCode = base.findIndex((b) => b.code === r.code);
+      if (sameCode >= 0) {
+        if ((r.score || 0) > (base[sameCode].score || 0) + 12) base[sameCode] = {...r, warn: [...(r.warn || [])]};
+        continue;
+      }
+      base.push({...r, warn: [...(r.warn || [])]});
+    }
+  }
+  return base;
 }
 
 // ---- 後備模式的欄位對應 ----
@@ -4500,19 +4965,31 @@ async function processOcrImages(files){
       curLabel=`圖${ocrImgCount}`;
       const url=URL.createObjectURL(file);
       thumbs.insertAdjacentHTML('beforeend',`<div style="text-align:center;font-size:11px;color:var(--text2)"><img src="${url}" style="height:90px;border:1px solid var(--border);border-radius:4px;display:block">${curLabel}</div>`);
-      st.textContent=`${curLabel} 前處理中...`;
-      const cv=await preprocessImage(file);
-      // 依序試「表格」「單欄」「自動」版面模式，取抓到最多筆的結果
-      let best=[],bestText='';
-      for(const psm of ['6','4','3']){
-        await worker.setParameters({tessedit_pageseg_mode:psm});
-        const {data}=await worker.recognize(cv);
-        const rows=parseHoldingsText(data.text,{...idx,imgLabel:curLabel});
-        const good=rows.filter(r=>r.mode==='auto').length;
-        const bestGood=best.filter(r=>r.mode==='auto').length;
-        if(good>bestGood||(good===bestGood&&rows.length>best.length)){best=rows;bestText=data.text;}
-        if(good>=3&&best.every(r=>r.code)) break;
+      // 同一張圖用三種方式辨識再合併：不同方式糊掉的欄位不同，合併後互相補齊
+      // （表格版面＋對比拉伸 / 表格版面＋原灰階 / 單欄版面＋對比拉伸）
+      const passes=[];let bestText='';
+      const cvStretch=await preprocessImage(file,true);
+      const cvPlain=await preprocessImage(file,false);
+      const ways=[{psm:'6',cv:cvStretch},{psm:'6',cv:cvPlain},{psm:'4',cv:cvStretch}];
+      for(let wi=0;wi<ways.length;wi++){
+        curLabel=`圖${ocrImgCount}（方式 ${wi+1}/${ways.length}）`;
+        await worker.setParameters({tessedit_pageseg_mode:ways[wi].psm});
+        const {data}=await worker.recognize(ways[wi].cv);
+        const rows=parseHoldingsText(data.text,{...idx,imgLabel:`圖${ocrImgCount}`});
+        passes.push(rows);
+        if(wi===0) bestText=data.text;
+        if(rows.meta&&(rows.meta.count||rows.meta.totalValue)){
+          ocrMeta=ocrMeta||{};
+          for(const k of ['count','totalCost','totalValue','totalShares','pages'])
+            if(rows.meta[k]!=null) ocrMeta[k]=Math.max(ocrMeta[k]||0,rows.meta[k]);
+        }
+        // 第一種方式就全部高信心且筆數與表頭相符（單頁）就不用再試，省時間
+        const mergedNow=mergeOcrPasses(passes);
+        if(wi===0&&mergedNow.length>=3&&mergedNow.every(r=>r.code&&!(r.warn||[]).length)
+           &&(!ocrMeta||!ocrMeta.count||(ocrMeta.pages<=1&&mergedNow.length===ocrMeta.count))) break;
       }
+      curLabel=`圖${ocrImgCount}`;
+      const best=mergeOcrPasses(passes);
       raw.value+=`===== ${curLabel} =====\n${bestText}\n`;
       // 截圖重疊：「不同圖片」裡代號、股數、成本都一樣才算重複。
       // 同一檔股票的不同批次（例如現股＋盤中零股）都保留，套用時再合併
@@ -4523,7 +5000,8 @@ async function processOcrImages(files){
       setupOcrCols();renderOcrPreview();
     }
     const missing=ocrRows.filter(r=>!r.code).length;
-    st.textContent=`完成：共 ${ocrRows.length} 筆（本次新增 ${added} 筆${dup?`，略過重複 ${dup} 筆`:''}${missing?`，${missing} 筆需選擇代號`:''}）。請核對後再套用。`;
+    const warnN=ocrRows.filter(r=>(r.warn||[]).length).length;
+    st.textContent=`完成：共 ${ocrRows.length} 筆（本次新增 ${added} 筆${dup?`，略過重複 ${dup} 筆`:''}${missing?`，${missing} 筆需填代號`:''}${warnN?`，${warnN} 筆有黃色提醒`:''}）。請核對後再套用。`;
   }catch(err){
     st.textContent='失敗：'+err.message;
   }finally{
@@ -4537,7 +5015,30 @@ function setOcrCode(i,code){
   r.code=code.trim().toUpperCase();
   r.name=(ocrStockIndex&&ocrStockIndex.codes.get(r.code))||r.name;
   r.candidates=[];
+  r.warn=(r.warn||[]).filter(w=>!/現價推得|代號無法辨識|依名稱修正/.test(w));
   renderOcrPreview();
+}
+function ocrEdit(i,field,value){
+  const r=ocrRows[i];
+  r[field]=parseFloat(value);r.edited=true;
+  r.warn=(r.warn||[]).filter(w=>field==='qty'?!/股數/.test(w):!/成本價/.test(w));
+  renderOcrPreview();
+}
+// 完整性核對：表頭成交筆數/總股數/總現值 vs 辨識結果
+function ocrCompleteness(){
+  if(!ocrMeta||!ocrRows.length) return null;
+  const unit=parseInt(document.getElementById('ocrUnit')?.value)||1;
+  const msgs=[];
+  if(ocrMeta.count&&ocrRows.length!==ocrMeta.count)
+    msgs.push(`表頭成交筆數 ${ocrMeta.count} 筆，辨識出 ${ocrRows.length} 筆${ocrRows.length<ocrMeta.count?`，少了 ${ocrMeta.count-ocrRows.length} 筆`:'，多了 '+(ocrRows.length-ocrMeta.count)+' 筆'}`);
+  const sumQty=ocrRows.reduce((s,r)=>s+(r.qty||0)*unit,0);
+  if(ocrMeta.totalShares&&sumQty&&Math.abs(sumQty-ocrMeta.totalShares)/ocrMeta.totalShares>0.001
+     &&Math.abs(sumQty-ocrMeta.totalShares*10)/sumQty>0.001)
+    msgs.push(`總股數表頭 ${ocrMeta.totalShares.toLocaleString()}，辨識合計 ${sumQty.toLocaleString()}`);
+  const sumVal=ocrRows.reduce((s,r)=>s+(r.qty||0)*unit*(r.price||0),0);
+  if(ocrMeta.totalValue&&sumVal&&Math.abs(sumVal-ocrMeta.totalValue)/ocrMeta.totalValue>0.005)
+    msgs.push(`總現值表頭 ${ocrMeta.totalValue.toLocaleString()}，辨識合計 ${Math.round(sumVal).toLocaleString()}`);
+  return msgs.length?msgs:null;
 }
 
 function renderOcrPreview(){
@@ -4547,21 +5048,24 @@ function renderOcrPreview(){
   const inp='background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 6px;font-size:12px;width:100%';
   const bad=r=>!(r.code&&r.qty>0&&r.cost>0);
   const nm=c=>(ocrStockIndex&&ocrStockIndex.codes.get(c))||'';
-  box.innerHTML=`<table class="port-tbl"><thead><tr><th>圖</th><th>代號</th><th>名稱</th><th>數量</th><th>成本價</th><th>辨識到的數字</th><th></th></tr></thead><tbody>`+
+  const comp=ocrCompleteness();
+  box.innerHTML=(comp?`<div style="margin-bottom:8px;padding:8px 10px;background:rgba(224,108,117,.12);border:1px solid var(--red,#e06c75);border-radius:6px;font-size:12px">⚠️ 完整性核對不符：${comp.map(esc).join('；')}。請確認是否漏截圖或有列辨識錯誤，覆蓋全部庫存前務必核對。</div>`
+    :(ocrMeta&&ocrMeta.count?`<div style="margin-bottom:8px;padding:8px 10px;background:var(--bg3);border-radius:6px;font-size:12px">✅ 完整性核對通過：表頭 ${ocrMeta.count} 筆，辨識 ${ocrRows.length} 筆。</div>`:''))
+    +`<table class="port-tbl"><thead><tr><th>圖</th><th>代號</th><th>名稱</th><th>數量</th><th>成本價</th><th>辨識到的數字</th><th></th></tr></thead><tbody>`+
     ocrRows.map((r,i)=>{
       const codeCell=(!r.code&&r.candidates&&r.candidates.length)
         ?`<select style="${inp};width:150px" onchange="setOcrCode(${i},this.value)"><option value="">現價 ${r.price} 的股票…</option>${r.candidates.map(c=>`<option value="${esc(c)}">${esc(c)} ${esc(nm(c))}</option>`).join('')}</select>`
         :`<input style="${inp};width:80px" value="${esc(r.code)}" placeholder="請填代號" onchange="setOcrCode(${i},this.value)">`;
-      return `<tr style="${bad(r)?'background:rgba(224,108,117,.10)':''}">
+      return `<tr style="${bad(r)?'background:rgba(224,108,117,.10)':(r.warn||[]).length?'background:rgba(229,192,123,.10)':''}">
       <td style="color:var(--text2)">${esc(r.img||'')}</td>
-      <td>${codeCell}${r.how==='現價比對'?'<div style="font-size:10px;color:var(--yellow)">由現價推得，請確認</div>':''}</td>
+      <td>${codeCell}${(r.warn||[]).map(w=>`<div style="font-size:10px;color:var(--yellow);white-space:normal;max-width:220px">⚠️ ${esc(w)}</div>`).join('')}</td>
       <td><input style="${inp};width:130px" value="${esc(r.name)}" onchange="ocrRows[${i}].name=this.value.trim()"></td>
-      <td><input type="number" style="${inp};width:100px" value="${r.qty||''}" onchange="ocrRows[${i}].qty=parseFloat(this.value);ocrRows[${i}].edited=true;renderOcrPreview()"></td>
-      <td><input type="number" step="0.01" style="${inp};width:90px" value="${r.cost||''}" onchange="ocrRows[${i}].cost=parseFloat(this.value);ocrRows[${i}].edited=true;renderOcrPreview()"></td>
+      <td><input type="number" style="${inp};width:100px" value="${r.qty||''}" onchange="ocrEdit(${i},'qty',this.value)"></td>
+      <td><input type="number" step="0.01" style="${inp};width:90px" value="${r.cost||''}" onchange="ocrEdit(${i},'cost',this.value)"></td>
       <td style="font-size:11px;color:var(--text2);white-space:normal;max-width:260px">${(r.nums||[]).map((t,k)=>`<span style="${k===r.qi&&!r.edited?'color:var(--blue);font-weight:700':k===r.ci&&!r.edited?'color:var(--yellow);font-weight:700':''}">${esc(t)}</span>`).join(' · ')}</td>
       <td><button class="btn btn-warn" style="padding:3px 8px;font-size:11px" onclick="ocrRows.splice(${i},1);renderOcrPreview()">✕</button></td>
     </tr>`;}).join('')+`</tbody></table>
-    <div style="font-size:11px;color:var(--text2);margin-top:6px">「辨識到的數字」中<span style="color:var(--blue);font-weight:700">藍色</span>＝數量、<span style="color:var(--yellow);font-weight:700">黃色</span>＝成本價。紅底的列資料不完整，套用時會略過。</div>`+
+    <div style="font-size:11px;color:var(--text2);margin-top:6px">「辨識到的數字」中<span style="color:var(--blue);font-weight:700">藍色</span>＝數量、<span style="color:var(--yellow);font-weight:700">黃色</span>＝成本價。紅底的列資料不完整，套用時會略過；黃底的列有自動修正或推算，請逐列確認。</div>`+
     ocrMergeSummary();
 }
 // 預覽：同代號有多筆（現股＋零股）時，列出合併後的股數與加權平均成本
@@ -4596,9 +5100,12 @@ function applyOcrHoldings(){
   const rows=ocrRows.filter(r=>r.code&&r.qty>0&&r.cost>0).map(r=>({code:r.code,name:r.name||r.code,qty:Math.round(r.qty*unit),cost:r.cost}));
   if(!rows.length){alert('沒有有效資料（代號、數量、成本價需完整）');return;}
   const incoming=mergeLots(rows);
-  const msg=mode==='merge'
+  const comp=ocrCompleteness();
+  const warnN=ocrRows.filter(r=>(r.warn||[]).length).length;
+  const alertPrefix=(comp?`⚠️ 完整性核對不符：${comp.join('；')}。\n`:'')+(warnN?`⚠️ 有 ${warnN} 筆帶黃色提醒（自動修正/推算），請確認已逐列核對。\n`:'');
+  const msg=alertPrefix+(mode==='merge'
     ?`將這 ${rows.length} 筆加到目前庫存（${portfolio.length} 筆），同代號的股數加總、成本取加權平均。\n請確認這批沒有和現有庫存重複（例如同一張截圖匯入兩次），確定嗎？`
-    :`將以這 ${incoming.length} 檔（原始 ${rows.length} 筆，同代號已合併）覆蓋目前全部庫存（${portfolio.length} 筆），確定嗎？`;
+    :`將以這 ${incoming.length} 檔（原始 ${rows.length} 筆，同代號已合併）覆蓋目前全部庫存（${portfolio.length} 筆），確定嗎？`);
   if(!confirm(msg)) return;
   const base=mode==='merge'?portfolio.map(h=>({code:h.code,name:h.name,qty:h.qty,cost:h.cost,note:h.note,curPrice:h.curPrice})):[];
   portfolio=mergeLots([...base,...incoming]).map(({lots,...h})=>({...h,curPrice:mode==='merge'?h.curPrice:null}));
