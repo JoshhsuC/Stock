@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.21</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.22</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -3607,12 +3607,15 @@ async function loadLedger(){
   ledger={history:Array.isArray(v.history)?v.history:[],settle:Array.isArray(v.settle)?v.settle:[],flows:Array.isArray(v.flows)?v.flows:[],
     settleLinkSince:v.settleLinkSince||null,lastSettleAdjust:v.lastSettleAdjust||null};
   normalizeSettleLedger(ledger,tpeNow().date);
+  saveLedger(); // 把清理掉的空已入帳列寫回，之後開啟不再長回來
   ledgerLoaded=true;
   renderSettle();renderHistory();renderFlows();
   applyDueSettlementsUI();
 }
 let saveLedgerTimer=null;
 function saveLedger(){
+  // 防呆：應付/應收皆 0 的已入帳空列永遠不保存（自動補的空白列不該變成紀錄）
+  if(Array.isArray(ledger.settle)) ledger.settle=ledger.settle.filter(r=>!(r&&r.applied&&!(+r.pay)&&!(+r.recv)));
   clearTimeout(saveLedgerTimer);
   saveLedgerTimer=setTimeout(()=>{
     if(MODE==='standalone'){SA.set('ledger',ledger);return;}
@@ -3630,21 +3633,24 @@ function normalizeSettleLedger(L,today){
       applied:!!r.applied,appliedAt:r.appliedAt||null,legacy:!!r.legacy};
     if(r.applied===undefined&&row.date<L.settleLinkSince){row.applied=true;row.legacy=true;row.appliedAt=today;}
     return row;
-  });
+  }).filter(row=>!(row.applied&&!row.pay&&!row.recv)); // 清理：金額皆 0 的已入帳空列（含 legacy）直接刪除，不影響現金
   return L;
 }
 // 到期套用（純計算）：cash=null 代表可用資金未填 -> 不套用、blocked；回傳 {cash,adjustment,blocked,appliedCount}
 function applyDueSettlements(L,cash,today){
   normalizeSettleLedger(L,today);
-  const due=L.settle.filter(r=>!r.applied&&!r.legacy&&r.date<=today);
-  if(!due.length) return {cash,adjustment:null,blocked:false,appliedCount:0};
-  if(cash==null||!Number.isFinite(cash)) return {cash,adjustment:null,blocked:true,appliedCount:0};
+  const dueAll=L.settle.filter(r=>!r.applied&&!r.legacy&&r.date<=today);
+  const emptyDue=dueAll.filter(r=>!r.pay&&!r.recv);
+  if(emptyDue.length) L.settle=L.settle.filter(r=>!emptyDue.includes(r)); // 空白到期列直接刪，不標已入帳累積
+  const due=dueAll.filter(r=>r.pay>0||r.recv>0);
+  if(!due.length) return {cash,adjustment:null,blocked:false,appliedCount:0,cleanedCount:emptyDue.length};
+  if(cash==null||!Number.isFinite(cash)) return {cash,adjustment:null,blocked:true,appliedCount:0,cleanedCount:emptyDue.length};
   const pay=due.reduce((a,r)=>a+r.pay,0),recv=due.reduce((a,r)=>a+r.recv,0),net=recv-pay;
   const before=Math.round(cash),after=Math.round(cash+net);
   due.forEach(r=>{r.applied=true;r.appliedAt=today;});
   let adjustment=null;
   if(pay>0||recv>0){adjustment={date:today,pay:Math.round(pay),recv:Math.round(recv),net:Math.round(net),before,after};L.lastSettleAdjust=adjustment;}
-  return {cash:after,adjustment,blocked:false,appliedCount:due.length};
+  return {cash:after,adjustment,blocked:false,appliedCount:due.length,cleanedCount:emptyDue.length};
 }
 // 交割後現金：可用資金 ＋ 尚未入帳（未交割）應收 − 應付；已入帳列已反映在可用資金，不再加減
 function settledCashOf(L,cash){
@@ -3668,7 +3674,10 @@ function applyDueSettlementsUI(){
     const was=loadingSettings;loadingSettings=true;updateMoneySummary();loadingSettings=was;
     renderSettle();
   }else if(res.blocked){
+    if(res.cleanedCount) saveLedger();
     renderSettle();
+  }else if(res.cleanedCount){
+    saveLedger();renderSettle();
   }
   return res;
 }
@@ -3679,17 +3688,19 @@ function nextWeekdays(from,n){
   return out;
 }
 // 交割款列：未入帳列可編輯（自動補滿 3 個未來平日空列），已入帳列唯讀顯示狀態；已入帳只保留最近 30 列
+// [2026-12-23 Muse 修空列累積] 自動補的空白列只是顯示用（auto:true），不寫入 ledger.settle；
+// 舊版把空白列寫入後，到期被標已入帳、隔天又補一列新的，越開越多。使用者在空白列填了金額才真正建立該列。
 function settleRows(){
   const today=tpeNow().date;
   let rows=ledger.settle.slice();
   const future=rows.filter(r=>!r.applied&&r.date>=today);
+  const haveDate=new Set(rows.map(r=>r.date));
   for(const d of nextWeekdays(today,10)){
     if(future.length>=3) break;
-    if(!rows.some(r=>r.date===d&&!r.applied)){const row={id:settleId(),date:d,pay:0,recv:0,applied:false,appliedAt:null,legacy:false};rows.push(row);future.push(row);}
+    if(!haveDate.has(d)){const row={id:'auto-'+d,date:d,pay:0,recv:0,applied:false,appliedAt:null,legacy:false,auto:true};rows.push(row);future.push(row);}
   }
   const applied=rows.filter(r=>r.applied).sort((a,b)=>a.date<b.date?1:-1).slice(0,30);
   rows=rows.filter(r=>!r.applied).concat(applied).sort((a,b)=>a.date<b.date?-1:1);
-  ledger.settle=rows;
   return rows;
 }
 function settledCash(cash){return settledCashOf(ledger,cash);}
@@ -3707,21 +3718,28 @@ function renderSettle(){
   const adjHtml=adj?`<div style="font-size:12px;margin-bottom:6px;color:var(--text2)">最近自動調整：${esc(adj.date)} 應付 ${moneyFmt(adj.pay)}／應收 ${moneyFmt(adj.recv)}，可用資金 ${moneyFmt(adj.before)} → <b style="color:var(--text)">${moneyFmt(adj.after)}</b></div>`:'';
   box.innerHTML=adjHtml+`<table class="port-tbl" style="max-width:760px"><thead><tr><th>交割日</th><th>應付（買進）</th><th>應收（賣出）</th><th>當日淨額</th><th>累計後餘額</th><th>狀態</th><th></th></tr></thead><tbody>${
     rows.map(r=>{
-      const del=`<button class="btn btn-warn" style="padding:2px 8px;font-size:11px" onclick="deleteSettleRow('${esc(r.id)}')">刪</button>`;
+      const del=r.auto?'':`<button class="btn btn-warn" style="padding:2px 8px;font-size:11px" onclick="deleteSettleRow('${esc(r.id)}')">刪</button>`;
       if(r.applied) return `<tr style="opacity:.65"><td>${esc(r.date)} <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
         <td>${r.pay?moneyFmt(r.pay):'—'}</td><td>${r.recv?moneyFmt(r.recv):'—'}</td><td>—</td><td>—</td>
         <td><span class="green">已入帳</span>${r.legacy?'<span style="font-size:10px;color:var(--text2)">（啟用前舊列，未調整）</span>':''}</td><td>${del}</td></tr>`;
       return `<tr>
-      <td><input type="date" value="${esc(r.date)}" data-sid="${esc(r.id)}" data-sk="date" style="width:140px"> <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
-      <td><input type="number" min="0" step="1" value="${r.pay||''}" placeholder="0" data-sid="${esc(r.id)}" data-sk="pay" style="width:120px"></td>
-      <td><input type="number" min="0" step="1" value="${r.recv||''}" placeholder="0" data-sid="${esc(r.id)}" data-sk="recv" style="width:120px"></td>
+      <td><input type="date" value="${esc(r.date)}" data-sid="${esc(r.id)}" data-sk="date" data-adate="${esc(r.date)}" style="width:140px"> <span style="font-size:11px;color:var(--text2)">週${wd(r.date)}</span></td>
+      <td><input type="number" min="0" step="1" value="${r.pay||''}" placeholder="0" data-sid="${esc(r.id)}" data-sk="pay" data-adate="${esc(r.date)}" style="width:120px"></td>
+      <td><input type="number" min="0" step="1" value="${r.recv||''}" placeholder="0" data-sid="${esc(r.id)}" data-sk="recv" data-adate="${esc(r.date)}" style="width:120px"></td>
       <td id="sNet-${esc(r.id)}"></td><td id="sBal-${esc(r.id)}"></td>
       <td><span style="color:var(--orange)">未交割</span></td><td>${del}</td></tr>`;
     }).join('')}</tbody></table>
     <button class="btn btn-secondary" style="padding:3px 10px;font-size:11px;margin-top:6px" onclick="addSettleRow()">➕ 新增交割日</button>
     <span style="font-size:10px;color:var(--text2)">刪除已入帳列只刪紀錄，不會反向調整可用資金；可用資金手動改過之後，已入帳列不會回溯重算。</span>`;
   box.querySelectorAll('input[data-sid]').forEach(el=>el.addEventListener('change',()=>{
-    const r=ledger.settle.find(x=>x.id===el.dataset.sid);if(!r) return;
+    let r=ledger.settle.find(x=>x.id===el.dataset.sid);
+    if(!r){ // 自動補的顯示用空白列：填了金額或改了日期才真正建立，填 0/沒改就什麼都不存
+      const v=el.dataset.sk==='date'?el.value:Math.max(0,parseFloat(el.value)||0);
+      if(el.dataset.sk!=='date'&&!v){renderSettle();return;}
+      if(el.dataset.sk==='date'&&(!v||v===el.dataset.adate)){renderSettle();return;}
+      r={id:settleId(),date:el.dataset.adate,pay:0,recv:0,applied:false,appliedAt:null,legacy:false};
+      ledger.settle.push(r);
+    }
     r[el.dataset.sk]=el.dataset.sk==='date'?el.value:Math.max(0,parseFloat(el.value)||0);
     saveLedger();
     if(!applyDueSettlementsUI()?.appliedCount) renderSettle();
@@ -4058,6 +4076,7 @@ async function backfillSnapshots(btn){
 }
 // 備份匯出／匯入（含個人庫存損益，勿上傳公開 GitHub）
 function exportBackup(){
+  normalizeSettleLedger(ledger,tpeNow().date); // 匯出前清掉空已入帳列，備份不帶垃圾列
   const settings={};MONEY_FIELDS.forEach(id=>{settings[id]=document.getElementById(id)?.value??'';});
   const data={format:'josh-stock-backup',version:1,exportedAt:new Date().toISOString(),
     portfolio,settings,ledger};
