@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.23</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.24</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -4549,6 +4549,27 @@ function parseBrokerNums(nums) {
       arith: best.score,
     };
   }
+  // 現價誤讀（如 3090→3000）導致現值÷現價非整數：改用 均價/股數/持有成本 三欄關係解，
+  // 股數 token 存在且持有成本≈股數×均價（含費/除息容差）就成立，現價由現值÷股數推算標黃
+  for (let qi2 = 1; qi2 < Math.min(nums.length - 1, 4); qi2++) {
+    if (nums[qi2].includes('.')) continue;
+    const qty2 = parseFloat(nums[qi2]);
+    const hold2 = parseFloat(nums[qi2 + 1]);
+    if (!(qty2 >= 1 && qty2 <= 1000000) || nums[qi2 + 1].includes('.') || !(hold2 > qty2)) continue;
+    const target2 = hold2 / qty2;
+    const cost2 = numVariants(nums[qi2 - 1]).reduce((a, b) =>
+      Math.abs(Math.log(b.v / target2)) + b.pen * 0.01 < Math.abs(Math.log(a.v / target2)) + a.pen * 0.01 ? b : a);
+    const ratio2 = hold2 / (qty2 * cost2.v);
+    if (ratio2 < 0.6 || ratio2 > 1.02) continue;
+    // 現值：持有成本之後的大整數，推算現價
+    let price2 = 0;
+    for (let k = qi2 + 2; k < nums.length; k++) {
+      const v = parseFloat(nums[k]);
+      if (!nums[k].includes('.') && v > hold2 * 0.2 && v < hold2 * 5) { price2 = round2(v / qty2); break; }
+    }
+    warn.push('現價欄疑似誤讀，股數/成本由持有成本關係推算，請確認');
+    return {qty: qty2, cost: cost2.v, price: price2, nums, qi: qi2, ci: qi2 - 1, warn, arith: 8};
+  }
   // 解不出完整關係（現值被截斷等）：用 均價/持有成本/現價 估股數，標記待確認，不要整列丟掉
   if (nums.length >= 3) {
     const price = numVariants(nums[2]).reduce((a, b) => (b.pen < a.pen ? b : a)).v;
@@ -4583,6 +4604,14 @@ function parseBrokerNums(nums) {
 // 數字欄（現股之後）的數字永遠不當代號（成交均價 1558 不是伸興）。
 function resolveOcrIdentity(row, codeTok, nameHit, idx) {
   const warn = row.warn;
+  // 代號候選若同時是數字欄第一個數字（均價小數點遺失，如 495.6→4956）且現價與該代號行情差很多，
+  // 那是均價不是代號：丟棄改走現價比對（商品欄真正的代號在另一種辨識方式會讀到，合併時補回）
+  if (codeTok && !nameHit && row.price > 0 &&
+      ((row.nums || [])[0] === codeTok ||
+       (row.cost > 0 && Math.abs(Math.log(row.cost / (+codeTok / 10))) < 0.02))) {
+    const mkt = idx.prices.get(codeTok);
+    if (mkt > 0 && Math.abs(Math.log(row.price / mkt)) > Math.log(1.3)) codeTok = null;
+  }
   let code = '',
     name = '',
     how = '',
@@ -5028,7 +5057,9 @@ async function processOcrImages(files){
     }
     const missing=ocrRows.filter(r=>!r.code).length;
     const warnN=ocrRows.filter(r=>(r.warn||[]).length).length;
-    st.textContent=`完成：共 ${ocrRows.length} 筆（本次新增 ${added} 筆${dup?`，略過重複 ${dup} 筆`:''}${missing?`，${missing} 筆需填代號`:''}${warnN?`，${warnN} 筆有黃色提醒`:''}）。請核對後再套用。`;
+    const comp=ocrCompleteness();
+    st.textContent=`完成：共 ${ocrRows.length} 筆（本次新增 ${added} 筆${dup?`，略過重複 ${dup} 筆`:''}${missing?`，${missing} 筆需填代號`:''}${warnN?`，${warnN} 筆有黃色提醒`:''}）。${comp?`⚠️ 完整性核對不符：${comp.join('；')}，請勿直接覆蓋，先核對漏列。`:'請核對後再套用。'}`;
+    st.style.color=comp?'var(--red,#e06c75)':'';
   }catch(err){
     st.textContent='失敗：'+err.message;
   }finally{
