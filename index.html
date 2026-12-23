@@ -218,7 +218,7 @@ tbody td{padding:9px 11px;font-size:12px;white-space:nowrap;vertical-align:middl
       <p>資料來源：證交所、櫃買中心，備援 FinMind、Yahoo Finance｜依 Josh 規則評分</p>
     </div>
     <!-- [2026-12-19 Muse] 版本編號：每次更新進版，格式 v日期.當日序號 -->
-    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.22</div>
+    <div id="appVersion" style="margin-left:auto;align-self:flex-start;font-size:12px;opacity:.65;white-space:nowrap;padding:4px 8px;border:1px solid rgba(128,128,128,.4);border-radius:999px">v20261223.23</div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tbtn-scan" onclick="switchTab('scan')">🔍 掃描選股</button>
@@ -4242,9 +4242,9 @@ function handleImageUpload(e){
 }
 
 // ---- 影像前處理：放大、轉灰階、深色模式反白、拉高對比 ----
-async function preprocessImage(file,stretch=true){
+async function preprocessImage(file,stretch=true,targetW=1800){
   const bmp=await createImageBitmap(file);
-  const scale=bmp.width<1800?Math.min(3,1800/bmp.width):1;
+  const scale=bmp.width<targetW?Math.min(3,targetW/bmp.width):1;
   const w=Math.round(bmp.width*scale),h=Math.round(bmp.height*scale);
   const cv=document.createElement('canvas');cv.width=w;cv.height=h;
   const ctx=cv.getContext('2d',{willReadFrequently:true});
@@ -4900,7 +4900,10 @@ function mergeOcrPasses(passes) {
   for (const pass of sorted.slice(1)) {
     for (const r of pass) {
       if (!r.code) continue;
-      const sameSig = base.findIndex((b) => sig(b) === sig(r) && b.qty > 0);
+      const sameSig = base.findIndex((b) => b.qty > 0 && (sig(b) === sig(r) ||
+        // 同股數同現價、成本接近＝同一列的不同讀法（例：均價小數點糊掉被當代號），取分數高者，不重複加列
+        (b.qty === r.qty && b.price > 0 && b.price === r.price && b.cost > 0 && r.cost > 0 &&
+         Math.abs(b.cost - r.cost) / Math.max(b.cost, r.cost) < 0.02)));
       if (sameSig >= 0) {
         if (base[sameSig].code !== r.code && (r.score || 0) > (base[sameSig].score || 0) + 5) {
           base[sameSig] = {...r, warn: [...(r.warn || [])]};
@@ -4984,12 +4987,14 @@ async function processOcrImages(files){
       curLabel=`圖${ocrImgCount}`;
       const url=URL.createObjectURL(file);
       thumbs.insertAdjacentHTML('beforeend',`<div style="text-align:center;font-size:11px;color:var(--text2)"><img src="${url}" style="height:90px;border:1px solid var(--border);border-radius:4px;display:block">${curLabel}</div>`);
-      // 同一張圖用三種方式辨識再合併：不同方式糊掉的欄位不同，合併後互相補齊
-      // （表格版面＋對比拉伸 / 表格版面＋原灰階 / 單欄版面＋對比拉伸）
+      // 同一張圖用多種方式辨識再合併：不同方式糊掉的欄位不同，合併後互相補齊。
+      // 橫式截圖字較小，放大到 1800 寬不夠（現股欄/代號易糊），加 2400 寬的兩種版面；
+      // 直式圖 1800 寬第一種通常就好，合併結果完整且無嚴重警告就提早結束省時間。
       const passes=[];let bestText='';
-      const cvStretch=await preprocessImage(file,true);
-      const cvPlain=await preprocessImage(file,false);
-      const ways=[{psm:'6',cv:cvStretch},{psm:'6',cv:cvPlain},{psm:'4',cv:cvStretch}];
+      const cv1800=await preprocessImage(file,true,1800);
+      const cv2400=await preprocessImage(file,true,2400);
+      const ways=[{psm:'6',cv:cv1800},{psm:'4',cv:cv2400},{psm:'6',cv:cv2400},{psm:'4',cv:cv1800}]
+        .filter((w,i,a)=>a.findIndex(x=>x.psm===w.psm&&x.cv.width===w.cv.width)===i);
       for(let wi=0;wi<ways.length;wi++){
         curLabel=`圖${ocrImgCount}（方式 ${wi+1}/${ways.length}）`;
         await worker.setParameters({tessedit_pageseg_mode:ways[wi].psm});
@@ -5002,8 +5007,11 @@ async function processOcrImages(files){
           for(const k of ['count','totalCost','totalValue','totalShares','pages'])
             if(rows.meta[k]!=null) ocrMeta[k]=Math.max(ocrMeta[k]||0,rows.meta[k]);
         }
-        // 第一種方式就全部高信心且筆數與表頭相符（單頁）就不用再試，省時間
+        // 合併結果每列完整、無嚴重警告（無法解析/行情差很多/依名稱修正）就不用再試，省時間；
+        // 「代號由現價推得」這類輕警告不阻止提早結束，但仍會標黃要使用者確認
         const mergedNow=mergeOcrPasses(passes);
+        const severe=r=>(r.warn||[]).some(w=>/無法解析|差很多|依名稱修正|無法辨識/.test(w));
+        if(wi>=1&&mergedNow.length>=3&&mergedNow.every(r=>r.code&&r.qty>0&&r.cost>0&&!severe(r))) break;
         if(wi===0&&mergedNow.length>=3&&mergedNow.every(r=>r.code&&!(r.warn||[]).length)
            &&(!ocrMeta||!ocrMeta.count||(ocrMeta.pages<=1&&mergedNow.length===ocrMeta.count))) break;
       }
