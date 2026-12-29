@@ -15,14 +15,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const num = s => { const v = parseFloat(String(s ?? '').replace(/,/g, '')); return Number.isFinite(v) ? v : NaN; };
 const tpeNow = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' });
 let last = 0;
-async function getJson(url) {
-  const w = last + GAP - Date.now(); if (w > 0) await sleep(w);
-  try {
-    const r = await fetch(url, { headers: H, signal: AbortSignal.timeout(30000) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const t = await r.text();
-    try { return JSON.parse(t); } catch { throw new Error('不是 JSON（可能被暫時封鎖）'); }
-  } finally { last = Date.now(); }
+// [2026-12-29 Muse 修改] 櫃買中心 12/28 整天 timeout/HTTP 525，單次請求失敗就整天缺資料。
+// 改成最多試 3 次（間隔拉長），timeout 拉到 90 秒（櫃買 OpenAPI 實測要 45 秒）。
+async function getJson(url, tries = 3) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    const w = last + GAP - Date.now(); if (w > 0) await sleep(w);
+    try {
+      const r = await fetch(url, { headers: H, signal: AbortSignal.timeout(90000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const t = await r.text();
+      try { return JSON.parse(t); } catch { throw new Error('不是 JSON（可能被暫時封鎖）'); }
+    } catch (e) {
+      err = e;
+      if (/HTTP 403/.test(e.message)) break;          // 被封鎖就不要一直打
+      if (i < tries - 1) await sleep(5000 * (i + 1) * (i + 1));
+    } finally { last = Date.now(); }
+  }
+  throw err;
 }
 function row(o, h, l, c, sh, flag) {
   const p = v => v > 0 ? v : c;
@@ -43,16 +53,34 @@ async function twse(date) {
   return out;
 }
 async function tpex(date) {
-  const d = await getJson(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${encodeURIComponent(date.replace(/-/g, '/'))}&id=&response=json`);
+  try {
+    const d = await getJson(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${encodeURIComponent(date.replace(/-/g, '/'))}&id=&response=json`);
+    const out = {};
+    const t = (d.tables || [])[0];
+    if (t && Array.isArray(t.data)) {
+      for (const r of t.data) {
+        const code = String(r[0]).trim(), c = num(r[2]), ref = num(r[16]);
+        if (!CODE_OK.test(code) || !(c > 0)) continue;
+        // 次日參考價 ≠ 今天收盤 ⇒ 隔天是除權息（或分割、減資）日
+        out[code] = row(num(r[4]), num(r[5]), num(r[6]), c, num(r[8]), ref > 0 && Math.abs(ref / c - 1) > 0.0005);
+      }
+    }
+    if (Object.keys(out).length) return out;
+  } catch (e) { console.log(date, '櫃買 dailyQuotes 失敗（' + e.message + '），改試 OpenAPI'); }
+  // [2026-12-29 Muse 修改] 備援：櫃買 OpenAPI 只有最新一個交易日，日期對得上才用；
+  // 休市日時它會停在前一交易日，日期不符就回空，休市判定不受影響。
+  const roc = String(+date.slice(0, 4) - 1911) + date.slice(5).replace('-', '');
+  const rows = await getJson('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes');
   const out = {};
-  const t = (d.tables || [])[0];
-  if (!t || !Array.isArray(t.data)) return out;
-  for (const r of t.data) {
-    const code = String(r[0]).trim(), c = num(r[2]), ref = num(r[16]);
-    if (!CODE_OK.test(code) || !(c > 0)) continue;
-    // 次日參考價 ≠ 今天收盤 ⇒ 隔天是除權息（或分割、減資）日
-    out[code] = row(num(r[4]), num(r[5]), num(r[6]), c, num(r[8]), ref > 0 && Math.abs(ref / c - 1) > 0.0005);
+  if (Array.isArray(rows)) {
+    for (const r of rows) {
+      if (String(r.Date) !== roc) continue;
+      const code = String(r.SecuritiesCompanyCode || '').trim(), c = num(r.Close), ref = num(r.NextReferencePrice);
+      if (!CODE_OK.test(code) || !(c > 0)) continue;
+      out[code] = row(num(r.Open), num(r.High), num(r.Low), c, num(r.TradingShares), ref > 0 && Math.abs(ref / c - 1) > 0.0005);
+    }
   }
+  if (Object.keys(out).length) console.log(date, '櫃買改用 OpenAPI 備援');
   return out;
 }
 function weekdays(from, to) {
@@ -100,6 +128,11 @@ function weekdays(from, to) {
   for (const d of [...have]) if (d < limS) { have.delete(d); try { fs.unlinkSync(path.join(dir, d + '.json')); } catch { } }
   for (const d of [...closed]) if (d < limS) closed.delete(d);
   const out = { updated: now, days: [...have].sort(), closed: [...closed].sort() };
-  fs.writeFileSync(idxFile, JSON.stringify(out, null, 0));
+  // [2026-12-29 Muse 修改] 沒抓到新資料就不要只改 updated 時間戳存回去，
+  // 不然 workflow 會 commit 一筆「每日行情」假裝有更新，失敗被蓋掉（12/28 就是這樣）。
+  const changed = ok > 0 || JSON.stringify(out.closed) !== JSON.stringify([...(index.closed || [])].sort());
+  if (changed) fs.writeFileSync(idxFile, JSON.stringify(out, null, 0));
   console.log(`完成：新增 ${ok} 天，失敗 ${fail} 天；共 ${out.days.length} 天`);
+  // 有失敗就讓 workflow 變紅燈通知，不要再假裝 success（存檔步驟已設 always()，抓到的照樣 commit）
+  if (fail > 0) { console.log('::warning::有 ' + fail + ' 天行情抓取失敗，下次排程會再補抓'); process.exitCode = 1; }
 })().catch(e => { console.error(e); process.exit(1); });
