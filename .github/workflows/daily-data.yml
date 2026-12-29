@@ -33,6 +33,9 @@ jobs:
       - name: 抓取行情
         run: node tools/fetch-days.js "${{ github.event.inputs.months || '1' }}"
       - name: 存回 repo
+        # 抓取有失敗時 fetch-days.js 會 exit 1 讓 workflow 變紅燈通知；
+        # 已抓到的資料仍要存回 repo，所以這步 always() 都跑
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
